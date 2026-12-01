@@ -1,0 +1,28 @@
+id: EXTRACCION-VISUAL-RESUMENES
+criterios:
+  - id: C01
+    descripcion: Valida las páginas físicas y rasteriza solo las necesarias, una vez por ejecución.
+    pruebas:
+      - test_agrupa_paginas_consecutivas_y_asocia_imagenes
+      - test_rechaza_paginas_invalidas_antes_de_rasterizar
+      - test_documento_sin_candidatas
+  - id: C02
+    descripcion: Conserva el texto literal, los subtítulos y las páginas de cada resumen, y normaliza el código de idioma al formato del contrato.
+    pruebas:
+      - test_conserva_resumenes_distintos_y_texto_literal
+      - test_normaliza_codigos_de_idioma_y_conserva_los_desconocidos
+      - test_acepta_coleccion_vacia
+      - test_ollama_envia_imagenes_ordenadas_y_esquema
+  - id: C03
+    descripcion: Amplía la ventana dentro del presupuesto y del PDF, reutiliza imágenes y conserva los fragmentos pendientes.
+    pruebas:
+      - test_amplia_en_ambas_direcciones_y_deduplica
+      - test_limite_de_expansion_reutiliza_imagenes
+      - test_respeta_los_limites_fisicos_del_pdf
+  - id: C04
+    descripcion: Distingue el resultado vacío de los fallos y conserva los resultados parciales.
+    pruebas:
+      - test_respuestas_invalidas
+      - test_fallo_parcial_conserva_resultados_y_limpia_temporales
+      - test_fallo_en_expansion_conserva_fragmento
+      - test_pdf_invalido_o_inaccesible

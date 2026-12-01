@@ -7,6 +7,8 @@ rama → PR → CI → merge; las versiones se marcan con tags `vX.Y.Z`
 
 ## [Unreleased] — Servicio API + worker (FASE20) y extracción de resúmenes de origen
 ### Añadido
+- Extractor visual interno de resúmenes de origen con Poppler y Ollama,
+  ventanas consecutivas, ampliación acotada y diagnóstico de fallos parciales.
 - Selector interno de páginas candidatas a resúmenes de origen, con ventana
   inicial configurable, indicios multilingües y continuación opcional.
 - Integración del pipeline actualizado en `processing-api`: modelos separados,
