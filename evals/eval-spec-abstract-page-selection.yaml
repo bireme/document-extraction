@@ -1,0 +1,25 @@
+---
+id: PAGINAS-CANDIDATAS-ABSTRACT
+titulo: Selección de páginas candidatas para resúmenes de origen
+criterios:
+  - id: C1
+    descripcion: Ventana inicial configurable, incluso con páginas vacías o sin texto confiable.
+    verificacion: tests/test_abstract_page_selection.py
+  - id: C2
+    descripcion: >-
+      Encabezados multilingües con variantes y descarte de coincidencias evidentes.
+      Al inicio de línea se aceptan encabezados en mayúsculas seguidos de texto con mayúscula inicial
+      y encabezados seguidos de etiquetas estructuradas con dos puntos.
+    verificacion: tests/test_abstract_page_selection.py
+  - id: C3
+    descripcion: Continuación opcional de una sola página por indicio léxico.
+    verificacion: tests/test_abstract_page_selection.py
+  - id: C4
+    descripcion: Páginas existentes en orden, con números desde 1 y todos sus motivos.
+    verificacion: tests/test_abstract_page_selection.py
+  - id: C5
+    descripcion: Parámetros inválidos rechazados y extracción actual cubierta por regresión.
+    verificacion: tests/test_abstract_page_selection.py y tests/test_abstracts.py
+invariantes:
+  - Componente independiente que consume texto por página ya disponible.
+  - Sin cambios en la extracción, el OCR ni las interfaces de entrada y salida.

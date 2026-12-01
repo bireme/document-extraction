@@ -7,6 +7,8 @@ rama → PR → CI → merge; las versiones se marcan con tags `vX.Y.Z`
 
 ## [Unreleased] — Servicio API + worker (FASE20) y extracción de resúmenes de origen
 ### Añadido
+- Selector interno de páginas candidatas a resúmenes de origen, con ventana
+  inicial configurable, indicios multilingües y continuación opcional.
 - Integración del pipeline actualizado en `processing-api`: modelos separados,
   generación diferida de respaldo, OCR paralelo y reutilización de TSV.
   Se conservan URL/folder, aislamiento, limpieza y protecciones HTTP.

@@ -132,3 +132,42 @@ Decisión de implementación: se añadió un camino textual pequeño junto al
 estructurado, en vez de cambiar destructivamente `SummaryResult`. El divisor
 de bloques compartido corrige la repetición de un buffer previo cuando el
 párrafo siguiente ocupa un múltiplo exacto del límite.
+
+## Selección interna de páginas candidatas
+
+`pdfsum.abstract_page_selection.select_abstract_pages` recibe una secuencia
+de textos en el orden del PDF, con una entrada por cada página física. Usa
+`None` o `""` para páginas sin texto disponible. Si partes de una transcripción
+existente, `pdfsum.textclean.split_pages` reconoce el form-feed de Poppler
+y los marcadores del OCR híbrido cuando hay dos o más. Usa el total de páginas
+del PDF para descartar el fragmento vacío que deja un form-feed final y para
+conservar las posiciones sin texto. Si faltan marcadores intermedios, respeta
+la numeración de los marcadores presentes y deja vacías las posiciones faltantes.
+
+```python
+from pdfsum.abstract_page_selection import select_abstract_pages
+
+paginas = ["Portada", None, "", "Resultados previos", "Título\nResumen:", ""]
+candidatas = select_abstract_pages(paginas, initial_pages=2, include_continuations=True)
+[(c.page, c.reasons) for c in candidatas]
+# [(1, ("pagina_inicial",)), (2, ("pagina_inicial",)),
+#  (5, ("encabezado",)), (6, ("continuacion",))]
+```
+
+`initial_pages` es un entero no negativo y vale 3 por defecto. El valor 0
+desactiva la ventana inicial. `include_continuations` es un booleano y vale
+`True` por defecto. Añade solo la siguiente página existente tras cada
+indicio léxico. Cada `AbstractPageCandidate` conserva el número de página
+desde 1 y todos sus motivos. La lista sale en orden, sin duplicados.
+
+El selector reutiliza los encabezados multilingües del extractor. Busca
+encabezados aislados o seguidos de puntuación que los separe del texto.
+Al comienzo de una línea también acepta un encabezado en mayúsculas seguido
+de texto con mayúscula inicial o un encabezado seguido de una etiqueta
+estructurada con dos puntos,
+como `Resumo Objetivo:`, `Resumen Introducción:` o `Abstract Background:`.
+En una línea ya empezada exige un separador como dos puntos o guion y
+descarta algunas citas con datos editoriales reconocibles. Pueden quedar
+menciones ambiguas. Fuera de la ventana inicial, un encabezado ausente o
+ilegible puede dejar fuera una página. El componente trabaja solo con el
+texto recibido y queda disponible para desarrollo interno.
