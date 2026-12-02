@@ -26,3 +26,36 @@ criterios:
   - id: C06
     descripcion: Emite el progreso al momento e identifica los documentos omitidos.
     pruebas: [test_progreso_del_lote]
+  - id: C07
+    descripcion: Reproduce las métricas UTF-16 y los umbrales estrictos del Excel.
+    pruebas: [test_metricas_utf16, test_clasificaciones_y_umbrales]
+  - id: C08
+    descripcion: Verifica el CSV de la base y evalúa los IDs en el orden del manifiesto.
+    pruebas:
+      - test_reportes_y_verificacion
+      - test_rechaza_entradas_invalidas
+      - test_muestra_vacia
+      - test_rechaza_resultado_exitoso_invalido
+  - id: C09
+    descripcion: Separa la selección por idioma de la asociación textual uno a uno.
+    pruebas:
+      - test_idiomas_y_ambiguedad
+      - test_asociacion_umbral_y_desempate
+  - id: C10
+    descripcion: Consolida la calidad, la cobertura y la recuperación efectiva.
+    pruebas: [test_estados_y_denominadores, test_reportes_y_verificacion]
+  - id: C11
+    descripcion: Evalúa resultados guardados sin modificar los archivos de entrada.
+    pruebas: [test_comando_independiente, test_protege_los_archivos_de_entrada]
+  - id: C12
+    descripcion: Distingue TP, recuperación con defectos, presencia de texto y fallos operativos.
+    pruebas: [test_niveles_de_recuperacion, test_estados_y_denominadores]
+  - id: C13
+    descripcion: Mide la precisión diagnóstica global y el recall por idioma de referencia.
+    pruebas: [test_denominadores_por_idioma]
+  - id: C14
+    descripcion: Aplica y registra el umbral diagnóstico configurado entre cero y uno.
+    pruebas: [test_umbral_configurable, test_umbral_invalido]
+  - id: C15
+    descripcion: Registra la trazabilidad de la evaluación y admite manifiestos anteriores.
+    pruebas: [test_trazabilidad, test_trazabilidad_manifiesto_anterior]

@@ -265,3 +265,150 @@ y fallidos. El p95 usa el rango superior más próximo.
 Guarda las listas de trabajo, los PDFs y los resultados en `input/` y
 `output/`, que Git ignora. Conserva el corpus original durante la corrida
 y los reintentos, ya que la reanudación reutiliza los resultados por ID.
+
+## Evaluación de resultados guardados
+
+El evaluador compara la extracción anterior (base) con la visual en portugués
+e inglés. Lee el CSV y los JSON de la corrida. La muestra y su orden vienen de
+`ids` en `configuracion.json`. Guarda la evaluación en otro directorio, que
+puede ser una subcarpeta del experimento fuera de `documentos/`. Para que los
+informes correspondan al mismo conjunto de resultados, evalúa cuando se hayan
+cerrado la corrida y sus reintentos. No requiere Ollama, GPU, OCR ni los PDFs.
+
+### Ejecución local y en ServerIA-stg
+
+Desde el repositorio, con Python 3.10 o posterior:
+
+```bash
+PYTHONPATH=src python -m pdfsum.experiments.evaluate_visual_abstracts \
+  input/referencia.csv \
+  output/experiments/visual-abstracts/desarrollo-ctx8k-g1 \
+  output/evaluaciones/desarrollo-ctx8k-g1 \
+  --match-minimum 0.50
+```
+
+En ServerIA-stg, ejecuta desde la carpeta del Compose del servidor y usa una
+imagen del servicio `pdfsum` que incluya el evaluador. Para este ejemplo, deja
+el CSV y el experimento en el volumen de `/output`. Se usan los montajes
+existentes y `--no-deps` permite evaluar sin arrancar Ollama.
+
+```bash
+docker compose run --rm -T --no-deps pdfsum \
+  python -m pdfsum.experiments.evaluate_visual_abstracts \
+  /output/experiments/visual-abstracts/referencia.csv \
+  /output/experiments/visual-abstracts/desarrollo-ctx8k-g1 \
+  /output/experiments/visual-abstracts/evaluaciones/desarrollo-ctx8k-g1
+```
+
+El evaluador puede leer manifiestos y resultados de la implementación
+anterior. Agregar el evaluador al paquete cambia la huella que verifica el
+ejecutor al retomar una corrida. Si necesitas retomar una corrida anterior,
+usa la misma implementación del ejecutor con que la iniciaste.
+
+Mantén la base de 633 documentos fuera de Git y usa el manifiesto de cada
+muestra para evaluar desarrollo (35), validación (100) o prueba final (498).
+El CSV debe usar UTF-8, con o sin BOM, y comas o punto y coma como separador.
+Usa comillas para delimitar los campos que contengan el separador o saltos de
+línea. Se aceptan `ID-mis` numéricos o con prefijo `mis-`, y variantes
+acentuadas de los encabezados. Para cada idioma se requieren las columnas
+`Metadado`, `Extraido`, `Similaridade`, `Excesso Metadado`,
+`Excesso Extraído` y `Resultado`, con sufijo `PT` o `EN`. La columna
+`Explicação` es opcional. Los IDs duplicados y los IDs del manifiesto sin
+fila en el CSV detienen la evaluación. Una fila con un metadato vacío sí es
+una referencia válida al documento.
+
+### Métricas y verificación del Excel
+
+Los informes conservan los textos de entrada. Al comparar, se recortan solo
+los extremos como en `String(valor).trim()` de JavaScript. Las longitudes,
+Levenshtein y la mayor **subsecuencia** común (LCS) usan unidades UTF-16.
+La similitud es `1 − distancia / longitud máxima` y cada exceso es
+`(longitud del lado − LCS) / longitud del lado`. Si ambos lados quedan vacíos,
+las tres métricas son nulas. Si queda vacío un solo lado, la similitud es
+cero, el exceso del lado vacío es nulo y el del otro lado es uno.
+
+La clasificación automática usa los valores sin redondear, con comparaciones
+estrictas respecto a 0,90 y 0,05. Aplica en orden el resultado vacío, `FP`,
+`FN`, `Sujeira`, `Cortado`, `Tx_MM` y `TP`. `ISBLANK` en Excel comprueba
+si la celda está vacía. Una celda con espacios o con una fórmula que devuelve
+una cadena vacía puede dar falso en `ISBLANK` y quedar vacía al aplicar
+`trim()`. La evaluación automática usa el vacío después de recortar y la
+verificación deja constancia de las diferencias con la clasificación guardada.
+La etiqueta original `Cortado + Sujeira` se conserva y no se genera de forma
+automática.
+
+Las métricas originales se conservan como campos del CSV, incluida su
+precisión. Se aceptan porcentajes con `%` o proporciones de 0 a 1, con
+punto o coma decimal. Para verificar cada valor se redondea el resultado
+recalculado a los decimales publicados, con mitades hacia arriba. Una celda
+vacía en una columna de métricas se compara con un resultado nulo.
+
+### Selección de resúmenes y comparación
+
+- **Estricta.** Para cada idioma se usa el primer candidato con ese idioma en
+  el orden guardado por el ejecutor. Se conservan todos los candidatos y se
+  registran los casos con más de uno del mismo idioma evaluado. No se juntan
+  fragmentos ni se usa la referencia para escoger el candidato.
+- **Diagnóstica.** Se comparan los candidatos con las referencias no vacías de
+  su documento, independientemente del idioma declarado. Un par es admisible
+  si su similitud de Levenshtein alcanza el umbral de `--match-minimum`.
+  La opción acepta valores entre 0 y 1, inclusive, y su valor inicial es 0,50.
+  Se maximiza primero la
+  cantidad de pares sin reutilizar candidatos y luego la suma de sus
+  similitudes sin redondear. Si persiste el empate, se prioriza el menor
+  índice guardado para PT y luego para EN, considerando que una asociación
+  ausente va después de cualquier candidato. Si el idioma declarado de un
+  par difiere del de referencia se registra como error de idioma en esta
+  evaluación. También se registran los candidatos sin asociación. Este
+  diagnóstico usa la referencia y solo se puede hacer después de extraer.
+
+Las diferencias son el valor visual menos el de la base, cuando ambos
+existen. Un aumento de similitud es una mejora y una disminución, una
+regresión. Si la similitud no cambia o falta en algún lado, se cuenta por
+separado. La matriz cruza la clasificación automática de la base con la
+visual, incluyendo la clasificación vacía cuando corresponde.
+
+### Denominadores e informes
+
+| Indicador | Universo o denominador |
+| --- | --- |
+| Cobertura exitosa | Documentos `completado`, `sin_resumenes` y `sin_candidatas` sobre todos los IDs del manifiesto. |
+| Documentos evaluados | Los exitosos y los `parcial`. La calidad y las transiciones de estos dos grupos se publican por separado. Para comparar estrategias se usa la base del mismo grupo. También se publica la calidad de la base sobre la muestra completa. |
+| Promedios y mediana | Pares documento-idioma del grupo para los que la métrica correspondiente tiene valor. Los textos idénticos son pares no vacíos con similitud 1. Se publica el número de valores por métrica. |
+| Precisión de recuperación | Pares clasificados `TP` sobre las predicciones. En la base, cada extracción no vacía después de recortar es una predicción. Para el VLM, el denominador global incluye todos los candidatos de documentos evaluables, incluidos duplicados, candidatos sin seleccionar o asociar, y candidatos declarados con otros idiomas o `und`. La precisión estricta por idioma cuenta las predicciones según el idioma declarado. La precisión diagnóstica y su denominador de predicciones se publican solo para el total. |
+| Recall de recuperación y `referencias_tp` | Pares clasificados `TP` sobre los pares con referencia no vacía después de recortar. En el diagnóstico, el idioma del recall es el de la referencia. En la recuperación efectiva se usa todo el manifiesto y se cuentan los `TP` de los parciales. Las referencias sin clasificación `TP` se desglosan por estado. |
+| `referencias_tp_sujeira_cortado` | Cantidad de pares clasificados `TP`, `Sujeira` o `Cortado`. Para la tasa se divide entre las referencias no vacías del grupo. `Tx_MM` queda fuera de este indicador. |
+| `referencias_con_texto` | Cantidad de referencias no vacías con texto seleccionado o asociado no vacío después de recortar. Para la tasa se divide entre las referencias no vacías del grupo. Mide la presencia de texto, independientemente de su clasificación. |
+| `referencias_sin_texto_tras_exito` | Cantidad de referencias no vacías sin texto después de recortar en documentos con estado exitoso. Para la base se usa el mismo grupo de documentos que para el VLM. |
+| `referencias_afectadas_por_fallos` | Cantidad de referencias no vacías sin evaluación visual por estado `fallido`, `ausente`, `ambiguo` o `no_procesado`. Los parciales se informan en su propio grupo. Para la base, el valor es nulo porque el CSV carece de estados operativos propios. |
+| Tiempo visual | Tiempos totales persistidos de documentos exitosos, parciales y fallidos con duración válida. El p95 usa el rango superior más próximo. |
+
+Un resultado `sin_resumenes` o `sin_candidatas` se evalúa como una extracción
+vacía. Los estados `fallido`, `ausente`, `ambiguo` y `no_procesado` (sin JSON
+de documento) quedan sin clasificación ni transición visual. Sus referencias
+entran en el denominador del recall efectivo. Si el denominador es cero, el
+indicador se guarda como nulo en JSON.
+
+Los indicadores de recuperación se publican para la muestra completa y para
+los grupos exitoso y parcial, con totales y desglose por idioma. En el
+diagnóstico, los candidatos sin asociación se cuentan por idioma declarado
+en `resumenes_sin_asociacion_diagnostica`.
+
+- `evaluacion.json` conserva los detalles por documento e idioma, las
+  clasificaciones originales, todos los candidatos y los diagnósticos
+  operativos. Los índices de candidatos comienzan en 1.
+- `evaluacion.csv` presenta una fila por documento e idioma, con textos,
+  métricas, transiciones e indicadores de idioma y completitud. Los campos
+  de lista se exportan como JSON dentro del CSV.
+- `informe.json` consolida cobertura, calidad, recuperación, transiciones,
+  errores de idioma, candidatos sin asociación, fallos y tiempos.
+- `verificacion_metodologia.json` cuenta las métricas y clasificaciones
+  verificadas, y detalla las diferencias entre la base original y la
+  recalculada.
+
+Los tres informes JSON incluyen los umbrales usados y un bloque de
+trazabilidad con el identificador de la corrida, la configuración y los
+metadatos guardados en el manifiesto, el SHA-256 de los bytes del CSV y la
+versión de la metodología del evaluador. Con un manifiesto anterior se
+conserva la información disponible y se indica con `null` cuando falta un
+campo completo de trazabilidad del manifiesto.
