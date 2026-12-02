@@ -13,7 +13,7 @@ from functools import cache, partial
 from http.client import HTTPException
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 
 from ..abstract_page_selection import AbstractPageCandidate
 from ..visual_abstract_extraction import (
@@ -96,6 +96,61 @@ class PageImage:
 
 
 VisualCompletion = Callable[[str, tuple[PageImage, ...]], str]
+VisualDiagnostic = Callable[[dict], None]
+
+_OLLAMA_METRICS = (
+    "total_duration",
+    "load_duration",
+    "prompt_eval_count",
+    "prompt_eval_duration",
+    "eval_count",
+    "eval_duration",
+    "done_reason",
+)
+
+
+def resolve_visual_ollama_host() -> str:
+    """Devuelve la URL base usada en las solicitudes visuales."""
+    host = (os.getenv("OLLAMA_HOST") or "http://localhost:11434").rstrip("/")
+    return host if "://" in host else f"http://{host}"
+
+
+def read_visual_model_digest(host: str, model: str) -> str | None:
+    """Consulta el digest publicado por Ollama sin cargar el modelo."""
+    name = model if ":" in model.rsplit("/", 1)[-1] else f"{model}:latest"
+    try:
+        with urllib.request.urlopen(f"{host}/api/tags", timeout=3) as response:
+            models = json.load(response).get("models", [])
+        for entry in models:
+            if {name, model}.intersection((entry.get("name"), entry.get("model"))):
+                digest = entry.get("digest")
+                if isinstance(digest, str) and digest:
+                    return digest
+    except (
+        OSError,
+        HTTPException,
+        ValueError,
+        AttributeError,
+        TypeError,
+        RecursionError,
+    ):
+        return None
+    return None
+
+
+def _http_error_reason(error: HTTPError) -> str:
+    try:
+        with error:
+            body = error.read().decode("utf-8", errors="replace")
+    except (OSError, HTTPException):
+        return str(error.reason)
+    try:
+        payload = json.loads(body)
+    except (ValueError, RecursionError):
+        return body or str(error.reason)
+    if isinstance(payload, dict) and isinstance(payload.get("error"), str):
+        return payload["error"]
+    return body
 
 
 class _RenderError(OSError):
@@ -103,7 +158,13 @@ class _RenderError(OSError):
 
 
 def _complete_ollama(
-    prompt: str, images: tuple[PageImage, ...], *, model: str, timeout: int
+    prompt: str,
+    images: tuple[PageImage, ...],
+    *,
+    model: str,
+    timeout: int,
+    num_ctx: int,
+    diagnostic: VisualDiagnostic | None,
 ) -> str:
     encoded = []
     for image in images:
@@ -121,12 +182,11 @@ def _complete_ollama(
             "images": encoded,
             "stream": False,
             "format": _SCHEMA,
-            "options": {"temperature": 0, "num_ctx": 16384},
+            "options": {"temperature": 0, "num_ctx": num_ctx},
         }
     ).encode("utf-8")
-    host = (os.getenv("OLLAMA_HOST") or "http://localhost:11434").rstrip("/")
-    if "://" not in host:
-        host = f"http://{host}"
+    host = resolve_visual_ollama_host()
+    pages = [image.page for image in images]
     try:
         request = urllib.request.Request(
             f"{host}/api/generate",
@@ -135,6 +195,16 @@ def _complete_ollama(
         )
         with urllib.request.urlopen(request, timeout=timeout) as response:
             raw = response.read()
+    except HTTPError as exc:
+        if diagnostic is not None:
+            diagnostic(
+                {
+                    "paginas": pages,
+                    "codigo_http": exc.code,
+                    "motivo": _http_error_reason(exc),
+                }
+            )
+        raise
     except URLError as exc:
         if isinstance(exc.reason, TimeoutError):
             raise TimeoutError() from exc
@@ -145,7 +215,29 @@ def _complete_ollama(
     try:
         envelope = json.loads(raw)
     except (ValueError, RecursionError) as exc:
+        if diagnostic is not None:
+            diagnostic(
+                {"paginas": pages, "respuesta_original": raw.decode(errors="replace")}
+            )
         raise InvalidVisualResponse("Ollama no devolvió un objeto JSON válido") from exc
+    if diagnostic is not None:
+        fields = envelope if isinstance(envelope, dict) else {}
+        diagnostic(
+            {
+                "paginas": pages,
+                "respuesta_original": fields.get(
+                    "response", raw.decode(errors="replace")
+                ),
+                "metricas": {
+                    key: fields[key] for key in _OLLAMA_METRICS if key in fields
+                },
+                **(
+                    {"motivo": fields["error"]}
+                    if isinstance(fields.get("error"), str)
+                    else {}
+                ),
+            }
+        )
     if (
         not isinstance(envelope, dict)
         or envelope.get("done") is not True
@@ -196,19 +288,24 @@ def extract_visual_abstracts(
     max_extra_pages: int = 2,
     model: str | None = None,
     timeout: int = 240,
+    num_ctx: int = 16384,
+    diagnostic: VisualDiagnostic | None = None,
     complete: VisualCompletion | None = None,
 ) -> VisualExtractionResult:
     """Extrae resúmenes en ventanas consecutivas y conserva los fallos por ventana.
 
     complete permite sustituir el transporte. Recibe el prompt y las imágenes
     ordenadas, y devuelve el texto JSON o lanza OSError si falla la comunicación.
-    Las rutas de las imágenes son válidas durante la llamada.
+    Las rutas de las imágenes son válidas durante la llamada. Con el transporte
+    de Ollama, diagnostic recibe la respuesta original y sus métricas, o el
+    código y motivo de un fallo HTTP, antes de validar la respuesta.
     """
     for name, value, minimum in (
         ("dpi", dpi, 1),
         ("max_group_pages", max_group_pages, 1),
         ("max_extra_pages", max_extra_pages, 0),
         ("timeout", timeout, 1),
+        ("num_ctx", num_ctx, 1),
     ):
         if type(value) is not int or value < minimum:
             raise ValueError(f"{name} debe ser un entero mayor o igual que {minimum}")
@@ -235,7 +332,11 @@ def extract_visual_abstracts(
 
     if complete is None:
         complete = partial(
-            _complete_ollama, model=resolve_vlm_model(model), timeout=timeout
+            _complete_ollama,
+            model=resolve_vlm_model(model),
+            timeout=timeout,
+            num_ctx=num_ctx,
+            diagnostic=diagnostic,
         )
     return _extract_groups(path, groups, page_count, dpi, max_extra_pages, complete)
 

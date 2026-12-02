@@ -1,0 +1,28 @@
+---
+id: EXPERIMENTO-VISUAL-RESUMENES
+criterios:
+  - id: C01
+    descripcion: Resuelve IDs y registra por separado PDFs ausentes y ambiguos.
+    pruebas: [test_resolucion_y_reporte]
+  - id: C02
+    descripcion: Conserva las páginas físicas, la configuración y el resultado visual.
+    pruebas:
+      - test_parametros_y_persistencia
+      - test_divergencia_de_paginas_fisicas
+  - id: C03
+    descripcion: Retoma la corrida con la misma implementación, versión e IDs.
+    pruebas:
+      - test_reanudacion_y_configuracion
+      - test_rechaza_cambios_en_el_manifiesto
+      - test_registra_digest_del_modelo
+  - id: C04
+    descripcion: Distingue fallos operativos de resultados vacíos y permite reintentos.
+    pruebas: [test_fallos_y_reintento]
+  - id: C05
+    descripcion: Envía el contexto a Ollama y conserva respuestas y diagnósticos.
+    pruebas:
+      - test_diagnostico_de_respuesta_sin_normalizar
+      - test_diagnostico_de_errores_http
+  - id: C06
+    descripcion: Emite el progreso al momento e identifica los documentos omitidos.
+    pruebas: [test_progreso_del_lote]
