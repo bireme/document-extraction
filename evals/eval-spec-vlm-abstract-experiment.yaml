@@ -59,3 +59,13 @@ criterios:
   - id: C15
     descripcion: Registra la trazabilidad de la evaluación y admite manifiestos anteriores.
     pruebas: [test_trazabilidad, test_trazabilidad_manifiesto_anterior]
+  - id: C16
+    descripcion: Deriva etiquetas de idioma a partir del lote guardado y conserva los archivos originales.
+    pruebas:
+      - test_deriva_idiomas_y_evalua_el_resultado
+      - test_rechaza_salidas_que_puedan_sobrescribir_archivos
+  - id: C17
+    descripcion: Recupera encabezados faltantes desde el PDF original conservando las páginas del lote.
+    pruebas:
+      - test_recupera_encabezados_de_pdfs_solo_en_candidatas_guardadas
+      - test_registra_pdfs_ausentes_o_ilegibles

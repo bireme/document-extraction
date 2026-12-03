@@ -26,3 +26,14 @@ criterios:
       - test_fallo_parcial_conserva_resultados_y_limpia_temporales
       - test_fallo_en_expansion_conserva_fragmento
       - test_pdf_invalido_o_inaccesible
+  - id: C05
+    descripcion: Identifica el idioma por resumen con evidencia léxica, admite seis idiomas y conserva el texto y el código del modelo.
+    pruebas:
+      - test_identifica_seis_idiomas
+      - test_se_abstiene_con_poca_evidencia
+      - test_identifica_idiomas_por_resumen_en_la_misma_pagina
+  - id: C06
+    descripcion: Registra las puntuaciones, la ventaja, la cobertura léxica y los indicios de encabezado por resumen.
+    pruebas:
+      - test_registra_evidencia_lexica_y_de_encabezados
+      - test_usa_encabezados_de_las_paginas_del_resumen

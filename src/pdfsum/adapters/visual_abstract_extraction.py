@@ -7,14 +7,16 @@ import json
 import os
 import subprocess
 import urllib.request
+from collections import defaultdict
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, replace
 from functools import cache, partial
 from http.client import HTTPException
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.error import HTTPError, URLError
 
+from ..abstract_language import analyze_abstract_language
 from ..abstract_page_selection import AbstractPageCandidate
 from ..visual_abstract_extraction import (
     InvalidVisualResponse,
@@ -299,6 +301,7 @@ def extract_visual_abstracts(
     Las rutas de las imágenes son válidas durante la llamada. Con el transporte
     de Ollama, diagnostic recibe la respuesta original y sus métricas, o el
     código y motivo de un fallo HTTP, antes de validar la respuesta.
+    También recibe la evidencia de idioma de cada resumen conservado.
     """
     for name, value, minimum in (
         ("dpi", dpi, 1),
@@ -338,7 +341,42 @@ def extract_visual_abstracts(
             num_ctx=num_ctx,
             diagnostic=diagnostic,
         )
-    return _extract_groups(path, groups, page_count, dpi, max_extra_pages, complete)
+    result = _extract_groups(path, groups, page_count, dpi, max_extra_pages, complete)
+    page_languages: dict[int, set[str]] = defaultdict(set)
+    for candidate in candidates:
+        if isinstance(candidate, AbstractPageCandidate):
+            page_languages[candidate.page].update(h.lang for h in candidate.headers)
+
+    findings = []
+    for index, item in enumerate(result.abstracts, start=1):
+        decision = analyze_abstract_language(
+            item.abstract.text,
+            header=item.abstract.header,
+            page_languages=(
+                lang for page in item.pages for lang in page_languages.get(page, ())
+            ),
+        )
+        findings.append(
+            replace(
+                item,
+                abstract=replace(item.abstract, lang=decision.lang),
+                language_method=decision.method,
+                language_evidence=decision.evidence,
+            )
+        )
+        if diagnostic is not None:
+            diagnostic(
+                {
+                    "etapa": "identificacion_idioma",
+                    "resumen": index,
+                    "paginas": list(item.pages),
+                    "idioma_vlm": item.declared_lang,
+                    "idioma_final": decision.lang,
+                    "metodo": decision.method,
+                    "evidencia": asdict(decision.evidence),
+                }
+            )
+    return replace(result, abstracts=tuple(findings))
 
 
 def _extract_groups(

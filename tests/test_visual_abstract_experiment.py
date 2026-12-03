@@ -130,7 +130,7 @@ class TestVisualAbstractExperiment(unittest.TestCase):
                 "abstracts": [
                     {
                         "lang": " SPA ",
-                        "text": "Texto literal.",
+                        "text": "Este estudio evaluó la salud de los pacientes.",
                         "header": "Resumen",
                         "pages": [3],
                         "start_complete": True,
@@ -151,8 +151,12 @@ class TestVisualAbstractExperiment(unittest.TestCase):
         self.assertEqual(
             result["candidatas"],
             [
-                {"page": 3, "reasons": ["encabezado"]},
-                {"page": 4, "reasons": ["continuacion"]},
+                {
+                    "page": 3,
+                    "reasons": ["encabezado"],
+                    "headers": [{"text": "Resumen", "lang": "es"}],
+                },
+                {"page": 4, "reasons": ["continuacion"], "headers": []},
             ],
         )
         self.assertEqual(result["configuracion"], report["configuracion"])
@@ -164,7 +168,19 @@ class TestVisualAbstractExperiment(unittest.TestCase):
             self.assertEqual(len(body["images"]), 1)
         (abstract,) = result["extraccion_visual"]["abstracts"]
         self.assertEqual(abstract["abstract"]["lang"], "es")
-        self.assertEqual(abstract["abstract"]["text"], "Texto literal.")
+        self.assertEqual(
+            abstract["abstract"]["text"],
+            "Este estudio evaluó la salud de los pacientes.",
+        )
+        self.assertEqual(abstract["declared_lang"], " SPA ")
+        self.assertEqual(abstract["language_method"], "lexico")
+        self.assertEqual(len(result["solicitudes_ollama"]), 2)
+        (language_diagnostic,) = result["diagnosticos_idioma"]
+        self.assertEqual(
+            language_diagnostic["evidencia"], abstract["language_evidence"]
+        )
+        self.assertEqual(abstract["language_evidence"]["header_language"], "es")
+        self.assertEqual(abstract["language_evidence"]["page_languages"], ["es"])
         self.assertEqual(abstract["pages"], [3])
         self.assertTrue(abstract["start_complete"])
         self.assertFalse(abstract["end_complete"])

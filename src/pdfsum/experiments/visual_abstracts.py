@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import subprocess
 import sys
 from collections import Counter
 from contextlib import contextmanager
@@ -20,7 +19,7 @@ from tempfile import NamedTemporaryFile
 from time import perf_counter
 
 from ..abstract_page_selection import select_abstract_pages
-from ..adapters.pdf_metadata import read_pdf_info
+from ..adapters.pdf_metadata import PageCountMismatch, read_pdf_page_texts
 from ..adapters.visual_abstract_extraction import (
     extract_visual_abstracts,
     read_visual_model_digest,
@@ -33,10 +32,6 @@ _FAILED = {"fallido", "parcial"}
 _ID = re.compile(r"mis-[0-9]+")
 _EXPERIMENT_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*")
 _METHODOLOGY_VERSION = 1
-
-
-class _PageCountMismatch(ValueError):
-    """El texto nativo y el PDF tienen cantidades de páginas distintas."""
 
 
 @dataclass(frozen=True)
@@ -71,28 +66,6 @@ def _read_ids(path: Path) -> list[str]:
                 raise ValueError(f"ID inválido en la línea {line} de {path}")
             ids[document_id] = None
     return list(ids)
-
-
-def _page_texts(pdf: Path) -> list[str]:
-    physical_pages = read_pdf_info(str(pdf)).get("pages", 0)
-    if physical_pages < 1:
-        raise ValueError("No se pudo determinar la cantidad de páginas físicas")
-    native = subprocess.run(
-        ["pdftotext", "-enc", "UTF-8", str(pdf), "-"],
-        check=True,
-        capture_output=True,
-        encoding="utf-8",
-        timeout=120,
-    ).stdout
-    if not native.endswith("\f"):
-        raise ValueError("Poppler no devolvió las fronteras de las páginas físicas")
-    pages = native[:-1].split("\f")
-    if len(pages) != physical_pages:
-        raise _PageCountMismatch(
-            f"Poppler separó {len(pages)} páginas de texto y el PDF tiene "
-            f"{physical_pages} páginas físicas"
-        )
-    return pages
 
 
 def _implementation_id() -> str:
@@ -157,6 +130,14 @@ def _process(document_id: str, pdf_dir: Path, config: dict) -> dict:
     times = {}
     failures = []
     diagnostics = []
+    language_diagnostics = []
+
+    def save_diagnostic(item: dict) -> None:
+        if item.get("etapa") == "identificacion_idioma":
+            language_diagnostics.append(item)
+        else:
+            diagnostics.append(item)
+
     record = {
         "id": document_id,
         "pdf": None,
@@ -165,6 +146,7 @@ def _process(document_id: str, pdf_dir: Path, config: dict) -> dict:
         "candidatas": [],
         "extraccion_visual": None,
         "solicitudes_ollama": diagnostics,
+        "diagnosticos_idioma": language_diagnostics,
         "fallos": failures,
         "tiempos_segundos": times,
     }
@@ -184,7 +166,7 @@ def _process(document_id: str, pdf_dir: Path, config: dict) -> dict:
         record["pdf"] = pdf.name
         stage = "lectura_texto"
         with _timed(times, stage):
-            page_texts = _page_texts(pdf)
+            page_texts = read_pdf_page_texts(pdf)
         stage = "seleccion"
         with _timed(times, stage):
             candidates = select_abstract_pages(
@@ -203,7 +185,7 @@ def _process(document_id: str, pdf_dir: Path, config: dict) -> dict:
                 max_group_pages=config["max_group_pages"],
                 max_extra_pages=config["max_extra_pages"],
                 timeout=config["timeout"],
-                diagnostic=diagnostics.append,
+                diagnostic=save_diagnostic,
             )
             record["extraccion_visual"] = {**asdict(result), "partial": result.partial}
             by_pages = {tuple(item["paginas"]): item for item in diagnostics}
@@ -231,7 +213,7 @@ def _process(document_id: str, pdf_dir: Path, config: dict) -> dict:
             {
                 "categoria": (
                     "divergencia_paginas"
-                    if isinstance(exc, _PageCountMismatch)
+                    if isinstance(exc, PageCountMismatch)
                     else stage
                 ),
                 "mensaje": f"Falló la etapa {stage}",

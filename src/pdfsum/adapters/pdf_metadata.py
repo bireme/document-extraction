@@ -9,6 +9,7 @@ corrupto, timeout o campos vacíos -> dict vacío o parcial, nunca lanza.
 from __future__ import annotations
 
 import subprocess
+from pathlib import Path
 
 # Campos de pdfinfo -> clave normalizada del dict resultado.
 _FIELDS = {
@@ -59,3 +60,30 @@ def read_pdf_info(path: str, timeout: int = 15) -> dict:
         else:
             out[norm] = value
     return out
+
+
+class PageCountMismatch(ValueError):
+    """El texto nativo y el PDF tienen cantidades de páginas distintas."""
+
+
+def read_pdf_page_texts(pdf: Path) -> list[str]:
+    """Lee el texto nativo y comprueba su correspondencia con las páginas físicas."""
+    physical_pages = read_pdf_info(str(pdf)).get("pages", 0)
+    if physical_pages < 1:
+        raise ValueError("No se pudo determinar la cantidad de páginas físicas")
+    native = subprocess.run(
+        ["pdftotext", "-enc", "UTF-8", str(pdf), "-"],
+        check=True,
+        capture_output=True,
+        encoding="utf-8",
+        timeout=120,
+    ).stdout
+    if not native.endswith("\f"):
+        raise ValueError("Poppler no devolvió las fronteras de las páginas físicas")
+    pages = native[:-1].split("\f")
+    if len(pages) != physical_pages:
+        raise PageCountMismatch(
+            f"Poppler separó {len(pages)} páginas de texto y el PDF tiene "
+            f"{physical_pages} páginas físicas"
+        )
+    return pages

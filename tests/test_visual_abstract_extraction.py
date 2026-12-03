@@ -5,13 +5,14 @@ import io
 import json
 import subprocess
 import unittest
+from dataclasses import asdict
 from pathlib import Path
 from unittest.mock import patch
 from urllib.error import URLError
 
-from pdfsum.abstract_page_selection import AbstractPageCandidate
+from pdfsum.abstract_page_selection import AbstractHeader, AbstractPageCandidate
 from pdfsum.adapters.visual_abstract_extraction import extract_visual_abstracts
-from pdfsum.visual_abstract_extraction import VisualFailureKind
+from pdfsum.visual_abstract_extraction import VisualFailureKind, parse_visual_response
 
 
 def _abstract(pages, text="Resultados.", *, lang="es", header="Resumen", **edges):
@@ -135,7 +136,7 @@ class TestVisualAbstractExtraction(unittest.TestCase):
             [first, "Otro estudio.", "Results."],
         )
         self.assertEqual(
-            [item.abstract.lang for item in result.abstracts], ["es", "es", "en"]
+            [item.abstract.lang for item in result.abstracts], ["und", "und", "und"]
         )
         self.assertEqual(result.abstracts[0].abstract.header, "ReSuMeN")
         self.assertEqual(result.abstracts[2].abstract.header, "")
@@ -163,17 +164,78 @@ class TestVisualAbstractExtraction(unittest.TestCase):
             "xyz": "und",
             "  ": "und",
         }
-        self.replies[(1,)] = _response(
+        reply = _response(
             *(
                 _abstract([1], f"Resultados {index}.", lang=code)
                 for index, code in enumerate(cases)
             )
         )
-        result = self._extract([1])
-        self.assertFalse(result.failures)
+        findings = parse_visual_response(reply, (1,))
         self.assertEqual(
-            [item.abstract.lang for item in result.abstracts], list(cases.values())
+            [item.abstract.lang for item in findings], list(cases.values())
         )
+        self.assertEqual([item.declared_lang for item in findings], list(cases))
+
+    def test_identifica_idiomas_por_resumen_en_la_misma_pagina(self):
+        texts = [
+            "  O objetivo foi avaliar a saúde das pessoas após o tratamento.\n",
+            "The results of this study were consistent with their findings.",
+            "de que",
+        ]
+        candidates = [
+            AbstractPageCandidate(
+                1,
+                ("pagina_inicial", "encabezado"),
+                (AbstractHeader("Resumo", "pt"), AbstractHeader("Abstract", "en")),
+            )
+        ]
+        self.replies[(1,)] = _response(
+            _abstract([1], texts[0], lang="en", header="Resumo"),
+            _abstract([1], texts[1], lang="und", header=None),
+            _abstract([1], texts[2], lang="und", header=None),
+        )
+        result = self._extract(candidates)
+        self.assertEqual([item.abstract.text for item in result.abstracts], texts)
+        self.assertEqual(
+            [item.abstract.lang for item in result.abstracts], ["pt", "en", "und"]
+        )
+        self.assertEqual(
+            [item.declared_lang for item in result.abstracts], ["en", "und", "und"]
+        )
+        self.assertEqual(
+            [item.language_method for item in result.abstracts],
+            ["lexico", "lexico", "indeterminado"],
+        )
+
+    def test_usa_encabezados_de_las_paginas_del_resumen(self):
+        self.replies[(1, 2)] = _response(
+            _abstract([1], "saúde de", lang="und", header=None),
+            _abstract([2], "saúde de", lang="und", header=None),
+        )
+        diagnostics = []
+        result = self._extract(
+            [
+                AbstractPageCandidate(
+                    1, ("encabezado",), (AbstractHeader("Resumo", "pt"),)
+                ),
+                2,
+            ],
+            diagnostic=diagnostics.append,
+        )
+        self.assertEqual(
+            [(item.abstract.lang, item.language_method) for item in result.abstracts],
+            [("pt", "lexico_encabezado_pagina"), ("und", "indeterminado")],
+        )
+        first, second = diagnostics
+        self.assertEqual(first["etapa"], "identificacion_idioma")
+        self.assertEqual(first["resumen"], 1)
+        self.assertEqual(first["paginas"], [1])
+        self.assertEqual(first["idioma_final"], "pt")
+        self.assertEqual(first["evidencia"]["page_languages"], ["pt"])
+        self.assertEqual(
+            first["evidencia"], asdict(result.abstracts[0].language_evidence)
+        )
+        self.assertEqual(second["evidencia"]["page_languages"], [])
 
     def test_resumen_completo_en_varias_paginas(self):
         self.replies[(2, 3)] = _response(_abstract([2, 3], "Inicio. Final."))

@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 
+from .abstract_language import LanguageEvidence, LanguageMethod
 from .abstract_page_selection import AbstractPageCandidate
 from .contract import Abstract
 
@@ -31,6 +32,9 @@ class VisualAbstract:
     pages: tuple[int, ...]
     start_complete: bool
     end_complete: bool
+    declared_lang: str | None = field(default=None, compare=False)
+    language_method: LanguageMethod | None = field(default=None, compare=False)
+    language_evidence: LanguageEvidence | None = field(default=None, compare=False)
 
 
 class VisualFailureKind(str, Enum):
@@ -144,9 +148,15 @@ def parse_visual_response(
             )
         code = lang.strip().lower()
         code = _LANG_ALIASES.get(code, code)
-        lang = code if code in _SUPPORTED_LANGS else "und"
+        normalized_lang = code if code in _SUPPORTED_LANGS else "und"
         findings.append(
-            VisualAbstract(Abstract(lang, header or "", text), tuple(pages), start, end)
+            VisualAbstract(
+                Abstract(normalized_lang, header or "", text),
+                tuple(pages),
+                start,
+                end,
+                declared_lang=lang,
+            )
         )
     return tuple(findings)
 

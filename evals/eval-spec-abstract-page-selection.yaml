@@ -20,6 +20,9 @@ criterios:
   - id: C5
     descripcion: Parámetros inválidos rechazados y extracción actual cubierta por regresión.
     verificacion: tests/test_abstract_page_selection.py y tests/test_abstracts.py
+  - id: C6
+    descripcion: Conserva los encabezados y sus idiomas, incluso en las páginas iniciales.
+    verificacion: test_conserva_encabezados_multilingues_en_pagina_inicial
 invariantes:
   - Componente independiente que consume texto por página ya disponible.
   - Sin cambios en la extracción, el OCR ni las interfaces de entrada y salida.

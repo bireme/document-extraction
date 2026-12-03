@@ -11,6 +11,11 @@ rama → PR → CI → merge; las versiones se marcan con tags `vX.Y.Z`
   ventanas consecutivas, ampliación acotada y diagnóstico de fallos parciales.
 - Selector interno de páginas candidatas a resúmenes de origen, con ventana
   inicial configurable, indicios multilingües y continuación opcional.
+- Identificación léxica por resumen visual en portugués, inglés, español,
+  francés, italiano y alemán. Conserva los encabezados de las páginas
+  candidatas y registra el código original del VLM y el método del código final.
+- Comando para derivar idiomas de lotes visuales guardados, incluido EXP-01,
+  con una copia compatible con el evaluador y un registro de los cambios.
 - Integración del pipeline actualizado en `processing-api`: modelos separados,
   generación diferida de respaldo, OCR paralelo y reutilización de TSV.
   Se conservan URL/folder, aislamiento, limpieza y protecciones HTTP.

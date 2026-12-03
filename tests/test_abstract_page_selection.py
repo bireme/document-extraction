@@ -2,7 +2,11 @@
 
 import unittest
 
-from pdfsum.abstract_page_selection import AbstractPageCandidate, select_abstract_pages
+from pdfsum.abstract_page_selection import (
+    AbstractHeader,
+    AbstractPageCandidate,
+    select_abstract_pages,
+)
 
 
 class TestAbstractPageSelection(unittest.TestCase):
@@ -60,43 +64,49 @@ class TestAbstractPageSelection(unittest.TestCase):
                 candidates = select_abstract_pages(
                     ["Portada", "", "", "Título\r\n" + header + "\r\nResultados"]
                 )
-                self.assertEqual(
-                    candidates[-1], AbstractPageCandidate(4, ("encabezado",))
-                )
+                self.assertEqual(candidates[-1].page, 4)
+                self.assertEqual(candidates[-1].reasons, ("encabezado",))
+                self.assertEqual(len(candidates[-1].headers), 1)
                 self.assertEqual(len(candidates), 4)
 
     def test_encabezados_mayusculos_unidos_al_texto(self):
-        for line in (
-            "RESUMO Este estudo teve como objetivo evaluar la cobertura.",
-            "ABSTRACT This study aimed to measure coverage.",
-            "RESUMEN Este estudio tuvo como objetivo evaluar la cobertura.",
-            "RÉSUMÉ Résultats de l’étude.",
+        for line, lang in (
+            ("RESUMO Este estudo teve como objetivo evaluar la cobertura.", "pt"),
+            ("ABSTRACT This study aimed to measure coverage.", "en"),
+            ("RESUMEN Este estudio tuvo como objetivo evaluar la cobertura.", "es"),
+            ("RÉSUMÉ Résultats de l’étude.", "fr"),
         ):
             with self.subTest(line=line):
                 self.assertEqual(
                     select_abstract_pages(["Portada", line, ""], initial_pages=0),
                     [
-                        AbstractPageCandidate(2, ("encabezado",)),
+                        AbstractPageCandidate(
+                            2, ("encabezado",), (AbstractHeader(line.split()[0], lang),)
+                        ),
                         AbstractPageCandidate(3, ("continuacion",)),
                     ],
                 )
 
     def test_encabezados_unidos_a_indicadores_estructurados(self):
-        for line in (
-            "Resumo Objetivo: Avaliar a cobertura.",
-            "Resumo Introdução: O estudo analisa a cobertura.",
-            "Resumo Métodos: Estudo descritivo.",
-            "Resumen Introducción: Las enfermedades estudiadas.",
-            "Resumen Metodología: Estudio descriptivo.",
-            "Resumen Antecedentes: Estudios anteriores.",
-            "Abstract Background: The study examined coverage.",
-            "Abstract Objective: To evaluate coverage.",
-            "Abstract Methods: A descriptive study.",
+        for line, lang in (
+            ("Resumo Objetivo: Avaliar a cobertura.", "pt"),
+            ("Resumo Introdução: O estudo analisa a cobertura.", "pt"),
+            ("Resumo Métodos: Estudo descritivo.", "pt"),
+            ("Resumen Introducción: Las enfermedades estudiadas.", "es"),
+            ("Resumen Metodología: Estudio descriptivo.", "es"),
+            ("Resumen Antecedentes: Estudios anteriores.", "es"),
+            ("Abstract Background: The study examined coverage.", "en"),
+            ("Abstract Objective: To evaluate coverage.", "en"),
+            ("Abstract Methods: A descriptive study.", "en"),
         ):
             with self.subTest(line=line):
                 self.assertEqual(
                     select_abstract_pages([line], initial_pages=0),
-                    [AbstractPageCandidate(1, ("encabezado",))],
+                    [
+                        AbstractPageCandidate(
+                            1, ("encabezado",), (AbstractHeader(line.split()[0], lang),)
+                        )
+                    ],
                 )
 
     def test_continuacion_sin_texto_y_sin_expansion_recursiva(self):
@@ -104,7 +114,9 @@ class TestAbstractPageSelection(unittest.TestCase):
         self.assertEqual(
             select_abstract_pages(pages, initial_pages=0),
             [
-                AbstractPageCandidate(2, ("encabezado",)),
+                AbstractPageCandidate(
+                    2, ("encabezado",), (AbstractHeader("Abstract", "en"),)
+                ),
                 AbstractPageCandidate(3, ("continuacion",)),
             ],
         )
@@ -115,12 +127,20 @@ class TestAbstractPageSelection(unittest.TestCase):
             select_abstract_pages(pages),
             [
                 AbstractPageCandidate(1, ("pagina_inicial",)),
-                AbstractPageCandidate(2, ("pagina_inicial", "encabezado")),
                 AbstractPageCandidate(
-                    3, ("pagina_inicial", "encabezado", "continuacion")
+                    2,
+                    ("pagina_inicial", "encabezado"),
+                    (AbstractHeader("Resumo", "pt"),),
+                ),
+                AbstractPageCandidate(
+                    3,
+                    ("pagina_inicial", "encabezado", "continuacion"),
+                    (AbstractHeader("Abstract", "en"),),
                 ),
                 AbstractPageCandidate(4, ("continuacion",)),
-                AbstractPageCandidate(5, ("encabezado",)),
+                AbstractPageCandidate(
+                    5, ("encabezado",), (AbstractHeader("Resumen", "es"),)
+                ),
                 AbstractPageCandidate(6, ("continuacion",)),
             ],
         )
@@ -128,7 +148,11 @@ class TestAbstractPageSelection(unittest.TestCase):
     def test_ultima_pagina_con_encabezado(self):
         self.assertEqual(
             select_abstract_pages(["Contenido", "Resumen:"], initial_pages=0),
-            [AbstractPageCandidate(2, ("encabezado",))],
+            [
+                AbstractPageCandidate(
+                    2, ("encabezado",), (AbstractHeader("Resumen", "es"),)
+                )
+            ],
         )
 
     def test_continuacion_desactivada(self):
@@ -136,7 +160,27 @@ class TestAbstractPageSelection(unittest.TestCase):
             select_abstract_pages(
                 ["Abstract", "Resultados"], initial_pages=0, include_continuations=False
             ),
-            [AbstractPageCandidate(1, ("encabezado",))],
+            [
+                AbstractPageCandidate(
+                    1, ("encabezado",), (AbstractHeader("Abstract", "en"),)
+                )
+            ],
+        )
+
+    def test_conserva_encabezados_multilingues_en_pagina_inicial(self):
+        (page,) = select_abstract_pages(
+            [
+                "Resumo: Texto del estudio. ABSTRACT: Study results.\nRe\u0301sume\u0301 — Résultats"
+            ]
+        )
+        self.assertEqual(page.reasons, ("pagina_inicial", "encabezado"))
+        self.assertEqual(
+            page.headers,
+            (
+                AbstractHeader("Resumo", "pt"),
+                AbstractHeader("ABSTRACT", "en"),
+                AbstractHeader("Re\u0301sume\u0301", "fr"),
+            ),
         )
 
     def test_menciones_y_referencias_evidentes(self):

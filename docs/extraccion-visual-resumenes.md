@@ -3,6 +3,9 @@
 `pdfsum.adapters.visual_abstract_extraction.extract_visual_abstracts` recibe
 la ruta de un PDF y una secuencia de números físicos de página, desde 1.
 También acepta directamente los objetos que devuelve `select_abstract_pages`.
+Cada candidata conserva en `headers` el texto y el idioma asociado a cada
+encabezado identificado, incluso dentro de la ventana inicial. Una página
+puede aportar varios idiomas.
 La función se puede invocar desde Python de manera independiente del pipeline.
 
 ```python
@@ -25,7 +28,7 @@ for fallo in resultado.failures:
 | `model` | `None` | Usa `resolve_vlm_model`: valor explícito, `PDFSUM_VLM_MODEL`, `vlm_model` del archivo de configuración y finalmente `qwen3-vl:8b-instruct`. |
 | `timeout` | `240` | Tiempo de espera HTTP en segundos por solicitud al VLM. |
 | `num_ctx` | `16384` | Ventana de contexto solicitada a Ollama, en tokens. |
-| `diagnostic` | `None` | Función opcional que recibe la respuesta original y sus métricas, o el código y motivo de un fallo HTTP. |
+| `diagnostic` | `None` | Función opcional que recibe la respuesta original y sus métricas o los detalles de un fallo HTTP, además de la evidencia de idioma de cada resumen conservado. |
 | `complete` | `None` | Sustituto opcional del transporte, con firma `(prompt, tuple[PageImage, ...]) -> str`. |
 
 El transporte usa `urllib.request` con `POST /api/generate`, `stream: false`,
@@ -91,20 +94,53 @@ contenido. `lang` debe ser una cadena. Se aceptan los códigos ISO 639-1
 `pt`, `es`, `en`, `fr`, `it` y `de`, con o sin mayúsculas y espacios
 alrededor. Los alias `por`, `spa`, `eng`, `fra`/`fre`, `ita` y
 `deu`/`ger` se convierten a sus códigos de dos letras. El valor `und`,
-las cadenas vacías y los códigos fuera de este conjunto se guardan como
-`und` y el resumen se conserva. Las páginas deben ser enteros físicos distintos en
+las cadenas vacías y los códigos fuera de este conjunto se tratan como
+`und` durante la deduplicación. Las páginas deben ser enteros físicos distintos en
 orden ascendente y pertenecer a la ventana. Los extremos son booleanos.
 La ausencia de resúmenes se expresa con `{"abstracts": []}`.
 
 `VisualExtractionResult.abstracts` contiene objetos `VisualAbstract`. Cada
 uno encapsula el `Abstract` existente, con las palabras clave vacías, y
-agrega `pages`, `start_complete` y `end_complete`. El texto se conserva
-tal como lo devuelve el modelo. Los fallos incluyen la categoría
+agrega `pages`, `start_complete`, `end_complete`, `declared_lang` con el
+código literal del VLM y `language_method` con el método del idioma final
+guardado en `abstract.lang`. El texto se conserva tal como lo devuelve el
+modelo. Los fallos incluyen la categoría
 (`renderizacion`, `comunicacion` o `respuesta_invalida`), las páginas de la
 ventana y un mensaje. Un fallo del documento completo lleva páginas vacías.
 `successful_groups` cuenta los grupos iniciales con respuesta válida, incluso
 si fue vacía. `partial` indica que hubo al menos uno de esos grupos y también
 algún fallo, ya sea inicial o durante una ampliación.
+
+## Identificación del idioma
+
+Después de deduplicar, el detector compara las palabras de cada resumen en
+portugués, inglés, español, francés, italiano y alemán. El idioma ganador
+debe cubrir al menos el 10 % de las palabras del texto. La decisión
+`lexico` exige al menos tres indicadores distintos y una ventaja de dos
+sobre el siguiente idioma. Con al menos dos indicadores distintos y una
+ventaja de uno, un encabezado propio concordante puede confirmar el idioma
+(`lexico_encabezado`). Si el encabezado propio no aporta un idioma
+reconocido, las páginas de origen pueden confirmar la misma decisión
+cuando sus encabezados apuntan a un solo idioma
+(`lexico_encabezado_pagina`).
+
+Con evidencia insuficiente, el código final es `und`
+(`indeterminado`). La misma regla se aplica a cualquier código del VLM y
+puede corregir un idioma declarado. El detector funciona de forma local
+con la biblioteca estándar de Python.
+
+Cada resumen guarda `language_evidence`, incluso si el idioma es `und`.
+Los eventos de diagnóstico con `etapa: identificacion_idioma` incluyen la
+misma evidencia y la posición del resumen en el resultado. El lote visual
+guarda esos eventos en `diagnosticos_idioma`.
+
+| Campo | Qué registra |
+| --- | --- |
+| `lexical_scores` | Cantidad de palabras indicadoras distintas para cada idioma, incluidos los que obtienen cero. |
+| `margin` | Diferencia de puntuación entre los dos idiomas con mayor puntuación. |
+| `recognized_word_ratio` | Fracción de palabras que reconoce el idioma con mayor puntuación, contando repeticiones. Vale cero para un texto sin palabras. |
+| `header_language` | Idioma asociado al encabezado del resumen, o `null` si no se reconoce. |
+| `page_languages` | Idiomas asociados a los encabezados disponibles en las páginas de origen del resumen. |
 
 ## Límites de esta etapa
 
@@ -265,6 +301,44 @@ y fallidos. El p95 usa el rango superior más próximo.
 Guarda las listas de trabajo, los PDFs y los resultados en `input/` y
 `output/`, que Git ignora. Conserva el corpus original durante la corrida
 y los reintentos, ya que la reanudación reutiliza los resultados por ID.
+
+## Identificación en resultados guardados
+
+Después de terminar la corrida original, puedes identificar los idiomas
+del EXP-01 u otro lote guardado a partir de sus JSON. El comando solo
+requiere el directorio del lote y un directorio nuevo fuera de este.
+
+```sh
+PYTHONPATH=src python -m pdfsum.experiments.identify_visual_abstract_languages \
+  output/experiments/visual-abstracts/EXP-01 \
+  output/experiments/visual-abstracts/EXP-01-idiomas
+```
+
+La salida contiene el manifiesto con la versión del método,
+`documentos/mis-….json` con el idioma final y su procedencia, y
+`cambios_idioma.json` con el total de resúmenes revisados y cada cambio
+por ID y posición. La evidencia se guarda en cada resumen y en cada
+entrada de cambio. Los documentos pendientes conservan su estado al
+evaluarse. En lotes anteriores, `declared_lang` recupera el código
+normalizado guardado. Los JSON de origen quedan intactos, incluidas las
+respuestas originales del VLM que se hayan guardado.
+
+Si tienes los PDFs originales, agrega `--pdf-dir input/pdfs` al comando
+para recuperar encabezados de lotes anteriores. Se usa el nombre de PDF
+guardado en cada registro y se lee el texto nativo con Poppler
+(`pdftotext` y `pdfinfo`). El selector aporta encabezados solo a candidatas
+guardadas que carecen del campo `headers`. Se conservan las páginas, su
+orden y sus motivos de selección. Los encabezados ya guardados se
+reutilizan, incluidas las listas vacías. Si el PDF falta, falla la lectura
+o difieren las páginas, el lote sigue con la evidencia que ya tenía y
+registra el estado en `recuperacion_encabezados`. Este paso usa solo el
+texto disponible y funciona sin OCR, VLM ni Ollama.
+
+Usa el directorio derivado como argumento `experimento` del evaluador.
+El CSV se usa en ese paso para medir el resultado. Si omites `--pdf-dir`,
+la identificación lee solo los JSON del lote. En Docker puedes ejecutar
+el mismo módulo con `--entrypoint python` y las rutas de los volúmenes
+`/output` y, para los PDFs, `/input`.
 
 ## Evaluación de resultados guardados
 

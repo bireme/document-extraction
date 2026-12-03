@@ -14,25 +14,33 @@ SelectionReason = Literal["pagina_inicial", "encabezado", "continuacion"]
 
 
 @dataclass(frozen=True)
+class AbstractHeader:
+    """Encabezado tal como aparece en la página y su idioma asociado."""
+
+    text: str
+    lang: str
+
+
+@dataclass(frozen=True)
 class AbstractPageCandidate:
-    """Número de página desde 1 y motivos de selección."""
+    """Número de página desde 1, motivos e indicios lingüísticos."""
 
     page: int
     reasons: tuple[SelectionReason, ...]
+    headers: tuple[AbstractHeader, ...] = ()
 
 
 def _without_accents(text: str) -> str:
     return "".join(char for char in normalize("NFD", text) if not combining(char))
 
 
-_HEADER = (
-    r"(?:" + "|".join(re.escape(_without_accents(h)) for h, _ in _HEADERS) + r")\b"
-)
+_HEADER_LANG = {_without_accents(header): lang for header, lang in _HEADERS}
+_HEADER = r"(" + "|".join(map(re.escape, _HEADER_LANG)) + r")\b"
 _SEPARATOR = r"[:–—]|-(?=\s|$)"
 _LINE_HEADER_RE = re.compile(
     rf"^{_HEADER}(?:$|\s*(?:{_SEPARATOR}|\.(?=\s|$)))", re.IGNORECASE
 )
-_JOINED_LINE_HEADER_RE = re.compile(rf"^({_HEADER})\s+([^\W\d_].*)", re.IGNORECASE)
+_JOINED_LINE_HEADER_RE = re.compile(rf"^{_HEADER}\s+([^\W\d_].*)", re.IGNORECASE)
 _STRUCTURED_START_RE = re.compile(
     r"(?:objetivos?|objectives?|introducao|introduccion|introduction|"
     r"metodologia|methodology|metodos?|methods?|antecedentes|background)\s*:",
@@ -41,24 +49,58 @@ _STRUCTURED_START_RE = re.compile(
 _INLINE_HEADER_RE = re.compile(rf"(?<=\s){_HEADER}\s*(?:{_SEPARATOR})", re.IGNORECASE)
 
 
-def _has_header(text: str) -> bool:
-    for line in _without_accents(text).splitlines():
-        line = line.strip()
-        if _LINE_HEADER_RE.match(line):
-            return True
-        joined = _JOINED_LINE_HEADER_RE.match(line)
-        if joined:
-            header, following = joined.groups()
-            # Una mayúscula inicial ayuda a distinguir el comienzo de una oración.
-            if (header.isupper() and following[0].isupper()) or (
-                _STRUCTURED_START_RE.match(following)
-            ):
-                return True
-        for match in _INLINE_HEADER_RE.finditer(line):
-            # Una cita puede contener un título con dos puntos y datos de la revista.
-            if not suspicious_candidate(line[match.start() :]):
-                return True
-    return False
+def abstract_header_language(header: str) -> str | None:
+    """Busca el idioma de un encabezado aislado, incluso con separador final."""
+    key = _without_accents(header).strip().rstrip(":–—-.").rstrip().upper()
+    return _HEADER_LANG.get(key)
+
+
+def _line_matches(line: str) -> list[re.Match[str]]:
+    matches = []
+    if direct := _LINE_HEADER_RE.match(line):
+        matches.append(direct)
+    elif joined := _JOINED_LINE_HEADER_RE.match(line):
+        header, following = joined.groups()
+        # Una mayúscula inicial ayuda a distinguir el comienzo de una oración.
+        if (header.isupper() and following[0].isupper()) or (
+            _STRUCTURED_START_RE.match(following)
+        ):
+            matches.append(joined)
+    for match in _INLINE_HEADER_RE.finditer(line):
+        # Una cita puede contener un título con dos puntos y datos de la revista.
+        if not suspicious_candidate(line[match.start() :]):
+            matches.append(match)
+    return matches
+
+
+def _find_headers(text: str) -> tuple[AbstractHeader, ...]:
+    headers = []
+    for original in text.splitlines():
+        unaccented = _without_accents(original)
+        line = unaccented.strip()
+        matches = _line_matches(line)
+        if not matches:
+            continue
+        if unaccented == original:
+            offsets = range(len(original) + 1)
+        else:
+            # Traduce las posiciones a la línea original, conservando los acentos.
+            offsets = [
+                index
+                for index, char in enumerate(original)
+                for _ in _without_accents(char)
+            ]
+            offsets.append(len(original))
+        offset = len(unaccented) - len(unaccented.lstrip())
+        for match in matches:
+            start, end = match.span(1)
+            headers.append(
+                AbstractHeader(
+                    original[offsets[start + offset] : offsets[end + offset]],
+                    _HEADER_LANG[match[1].upper()],
+                )
+            )
+    return tuple(headers)
 
 
 def select_abstract_pages(
@@ -81,15 +123,15 @@ def select_abstract_pages(
     candidates: list[AbstractPageCandidate] = []
     previous_has_header = False
     for page, text in enumerate(page_texts, start=1):
-        has_header = text is not None and _has_header(text)
+        headers = _find_headers(text) if text is not None else ()
         reasons: list[SelectionReason] = []
         if page <= initial_pages:
             reasons.append("pagina_inicial")
-        if has_header:
+        if headers:
             reasons.append("encabezado")
         if include_continuations and previous_has_header:
             reasons.append("continuacion")
         if reasons:
-            candidates.append(AbstractPageCandidate(page, tuple(reasons)))
-        previous_has_header = has_header
+            candidates.append(AbstractPageCandidate(page, tuple(reasons), headers))
+        previous_has_header = bool(headers)
     return candidates

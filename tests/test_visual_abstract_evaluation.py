@@ -12,6 +12,10 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from pdfsum.experiments.evaluate_visual_abstracts import evaluate, main
+from pdfsum.experiments.identify_visual_abstract_languages import (
+    derive_languages,
+)
+from pdfsum.experiments.identify_visual_abstract_languages import main as identify_main
 from pdfsum.experiments.visual_abstract_metrics import classify, measure
 
 _COLUMNS = [
@@ -130,6 +134,156 @@ class TestVisualAbstractEvaluation(unittest.TestCase):
 
     def _run(self):
         return evaluate(self.reference, self.experiment, self.output)
+
+    def test_deriva_idiomas_y_evalua_el_resultado(self):
+        pt = "  O objetivo foi avaliar a saúde das pessoas após o tratamento.\n"
+        en = "The results of this study were consistent with their findings."
+        self._manifest(1, 2, 3)
+        self._document(1, "completado", _candidate("und", pt), _candidate("pt", en))
+        self._document(2, "parcial", _candidate("und", "de que"))
+        (self.experiment / "informe.json").write_bytes(b"{}\n")
+        originals = {
+            path: path.read_bytes() for path in self.experiment.rglob("*.json")
+        }
+        derived = self.root / "idiomas"
+
+        with patch("subprocess.run") as run:
+            report = derive_languages(self.experiment, derived)
+        run.assert_not_called()
+        self.assertFalse(self.reference.exists())
+        self.assertEqual(originals, {path: path.read_bytes() for path in originals})
+        self.assertEqual(set(self.experiment.rglob("*.json")), set(originals))
+        self.assertFalse((derived / "documentos/mis-3.json").exists())
+        self.assertEqual(report["resumenes"], 3)
+        self.assertEqual(
+            [
+                (
+                    item["id"],
+                    item["resumen"],
+                    item["idioma_anterior"],
+                    item["idioma_final"],
+                )
+                for item in report["cambios"]
+            ],
+            [("mis-1", 1, "und", "pt"), ("mis-1", 2, "pt", "en")],
+        )
+        changes = json.loads((derived / "cambios_idioma.json").read_bytes())
+        self.assertEqual(changes, report)
+        self.assertGreater(changes["cambios"][0]["evidencia"]["margin"], 0)
+        self._csv([self._row("1", pt=pt, en=en), self._row("2"), self._row("3")])
+        evaluate(self.reference, derived, self.root / "evaluacion")
+        evaluated = json.loads((self.root / "evaluacion/evaluacion.json").read_bytes())
+        document, partial, missing = evaluated["documentos"]
+        self.assertEqual(partial["estado"], "parcial")
+        self.assertEqual(missing["estado"], "no_procesado")
+        for index, (text, lang, declared) in enumerate(
+            [(pt, "pt", "und"), (en, "en", "pt")]
+        ):
+            finding = document["resumenes_visuales"][index]
+            self.assertEqual(finding["abstract"]["text"], text)
+            self.assertEqual(finding["declared_lang"], declared)
+            self.assertEqual(finding["language_method"], "lexico")
+            self.assertEqual(
+                finding["language_evidence"], changes["cambios"][index]["evidencia"]
+            )
+            self.assertEqual(
+                document["idiomas"][lang]["vlm_estricto"]["clasificacion"], "TP"
+            )
+
+    def test_recupera_encabezados_de_pdfs_solo_en_candidatas_guardadas(self):
+        self._manifest(1)
+        findings = [_candidate("und", "saúde de") for _ in range(3)]
+        for item, page in zip(findings, (2, 3, 4)):
+            item["abstract"]["header"] = ""
+            item["pages"] = [page]
+        self._document(1, "completado", *findings)
+        source = self.documents / "mis-1.json"
+        record = json.loads(source.read_bytes())
+        record["pdf"] = "1_original.pdf"
+        record["candidatas"].append(
+            {"page": 3, "reasons": ["continuacion"], "headers": []}
+        )
+        self._write(source, record)
+        original = source.read_bytes()
+        pdfs = self.root / "pdfs"
+        pdfs.mkdir()
+        pdf = pdfs / record["pdf"]
+        pdf.touch()
+        derived = self.root / "idiomas"
+        responses = [
+            subprocess.CompletedProcess([], 0, "Pages: 4\n"),
+            subprocess.CompletedProcess([], 0, "Abstract\fResumo\fResumo\fResumo\f"),
+        ]
+        with patch("subprocess.run", side_effect=responses) as run, patch("sys.stdout"):
+            status = identify_main(
+                [str(self.experiment), str(derived), "--pdf-dir", str(pdfs)]
+            )
+        self.assertEqual(status, 0)
+        self.assertEqual(
+            [call.args[0] for call in run.call_args_list],
+            [["pdfinfo", str(pdf)], ["pdftotext", "-enc", "UTF-8", str(pdf), "-"]],
+        )
+        self.assertEqual(source.read_bytes(), original)
+        self.assertEqual(pdf.read_bytes(), b"")
+        result = json.loads((derived / "documentos/mis-1.json").read_bytes())
+        self.assertEqual(
+            result["candidatas"],
+            [
+                {
+                    "page": 2,
+                    "reasons": ["encabezado"],
+                    "headers": [{"text": "Resumo", "lang": "pt"}],
+                },
+                record["candidatas"][1],
+            ],
+        )
+        results = result["extraccion_visual"]["abstracts"]
+        self.assertEqual(
+            [item["abstract"]["lang"] for item in results], ["pt", "und", "und"]
+        )
+        self.assertEqual([item["pages"] for item in results], [[2], [3], [4]])
+        self.assertEqual(results[0]["language_evidence"]["page_languages"], ["pt"])
+        self.assertEqual(result["recuperacion_encabezados"]["estado"], "recuperado")
+
+    def test_registra_pdfs_ausentes_o_ilegibles(self):
+        self._manifest(1, 2)
+        pdfs = self.root / "pdfs"
+        pdfs.mkdir()
+        for number in (1, 2):
+            self._document(number, "completado", _candidate("und", "saúde de"))
+            source = self.documents / f"mis-{number}.json"
+            record = json.loads(source.read_bytes())
+            record["pdf"] = f"{number}_original.pdf"
+            self._write(source, record)
+        (pdfs / "2_original.pdf").touch()
+        derived = self.root / "idiomas"
+        responses = [
+            subprocess.CompletedProcess([], 0, "Pages: 2\n"),
+            subprocess.TimeoutExpired("pdftotext", 120),
+        ]
+        with patch("subprocess.run", side_effect=responses) as run:
+            derive_languages(self.experiment, derived, pdf_dir=pdfs)
+        self.assertEqual(run.call_count, 2)
+        for number, state in ((1, "pdf_ausente"), (2, "lectura_fallida")):
+            result = json.loads(
+                (derived / f"documentos/mis-{number}.json").read_bytes()
+            )
+            self.assertEqual(result["recuperacion_encabezados"]["estado"], state)
+            self.assertNotIn("headers", result["candidatas"][0])
+            (item,) = result["extraccion_visual"]["abstracts"]
+            self.assertEqual(item["abstract"]["lang"], "und")
+
+    def test_rechaza_salidas_que_puedan_sobrescribir_archivos(self):
+        self._manifest(1)
+        for output in (self.experiment, self.documents / "idiomas", self.root):
+            with self.subTest(output=output), self.assertRaises(ValueError):
+                derive_languages(self.experiment, output)
+        derived = self.root / "idiomas"
+        derived.mkdir()
+        (derived / "archivo").write_bytes(b"original")
+        with self.assertRaises(FileExistsError):
+            derive_languages(self.experiment, derived)
+        self.assertEqual((derived / "archivo").read_bytes(), b"original")
 
     def test_reportes_y_verificacion(self):
         reference = "Ação, saúde\r\n🌎."
