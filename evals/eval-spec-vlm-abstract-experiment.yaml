@@ -69,3 +69,6 @@ criterios:
     pruebas:
       - test_recupera_encabezados_de_pdfs_solo_en_candidatas_guardadas
       - test_registra_pdfs_ausentes_o_ilegibles
+  - id: C18
+    descripcion: Usa el código original del VLM al aplicar la regla de concordancia a resultados guardados.
+    pruebas: [test_deriva_concordancia_con_el_idioma_original]

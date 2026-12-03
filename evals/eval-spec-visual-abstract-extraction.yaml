@@ -37,3 +37,10 @@ criterios:
     pruebas:
       - test_registra_evidencia_lexica_y_de_encabezados
       - test_usa_encabezados_de_las_paginas_del_resumen
+  - id: C07
+    descripcion: Aplica el umbral complementario del 5 % con concordancia léxica, del VLM y del encabezado.
+    pruebas:
+      - test_concordancia_con_cobertura_del_caso_mis_76099
+      - test_concordancia_exige_indicios_compatibles
+      - test_concordancia_exige_cobertura_puntuacion_y_margen
+      - test_registra_concordancia_con_idioma_declarado

@@ -71,3 +71,74 @@ class TestAbstractLanguage(unittest.TestCase):
         empty = analyze_abstract_language("42 ± 3").evidence
         self.assertEqual(empty.margin, 0)
         self.assertEqual(empty.recognized_word_ratio, 0.0)
+
+    def test_concordancia_con_cobertura_del_caso_mis_76099(self):
+        text = "de que para como por está não uma com dos saúde " + (
+            "saúde " * 5 + "participantes " * 166
+        )
+        decision = analyze_abstract_language(text, header="Resumo", declared_lang="pt")
+        self.assertEqual(
+            (decision.lang, decision.method), ("pt", "lexico_encabezado_vlm")
+        )
+        self.assertEqual(decision.evidence.lexical_scores["pt"], 11)
+        self.assertEqual(decision.evidence.lexical_scores["es"], 6)
+        self.assertEqual(decision.evidence.margin, 5)
+        self.assertAlmostEqual(
+            decision.evidence.recognized_word_ratio, 0.0879, places=4
+        )
+        self.assertEqual(decision.evidence.header_language, "pt")
+        before = analyze_abstract_language(text, header="Resumo")
+        self.assertEqual((before.lang, before.method), ("und", "indeterminado"))
+        self.assertEqual(decision.evidence, before.evidence)
+
+    def test_concordancia_exige_indicios_compatibles(self):
+        text = "saúde não das " + "participantes " * 57
+        for declared, header, page_languages in (
+            ("es", "Resumo", ["pt"]),
+            ("und", "Resumo", ["pt"]),
+            ("es", "Resumen", ["es"]),
+            ("pt", "Resumen", ["pt"]),
+            ("pt", "", []),
+            ("pt", "", ["pt", "es"]),
+        ):
+            with self.subTest(
+                declared=declared, header=header, page_languages=page_languages
+            ):
+                self.assertEqual(
+                    identify_abstract_language(
+                        text,
+                        declared_lang=declared,
+                        header=header,
+                        page_languages=page_languages,
+                    ),
+                    ("und", "indeterminado"),
+                )
+        for header, page_languages in (("", ["pt"]), ("Resumo", ["pt", "es"])):
+            with self.subTest(header=header, page_languages=page_languages):
+                self.assertEqual(
+                    identify_abstract_language(
+                        text,
+                        declared_lang="pt",
+                        header=header,
+                        page_languages=page_languages,
+                    ),
+                    ("pt", "lexico_encabezado_vlm"),
+                )
+
+    def test_concordancia_exige_cobertura_puntuacion_y_margen(self):
+        for markers, filler, expected in (
+            ("saúde não das", 58, ("und", "indeterminado")),
+            ("saúde não", 28, ("und", "indeterminado")),
+            ("saúde de que", 57, ("und", "indeterminado")),
+            ("saúde não das", 57, ("pt", "lexico_encabezado_vlm")),
+            ("saúde não das", 27, ("pt", "lexico")),
+            ("saúde de que", 27, ("pt", "lexico_encabezado")),
+        ):
+            with self.subTest(markers=markers, filler=filler):
+                text = markers + " participantes" * filler
+                self.assertEqual(
+                    identify_abstract_language(
+                        text, declared_lang="pt", header="Resumo"
+                    ),
+                    expected,
+                )

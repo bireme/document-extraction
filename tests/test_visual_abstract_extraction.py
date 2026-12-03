@@ -237,6 +237,21 @@ class TestVisualAbstractExtraction(unittest.TestCase):
         )
         self.assertEqual(second["evidencia"]["page_languages"], [])
 
+    def test_registra_concordancia_con_idioma_declarado(self):
+        text = "saúde não das" + " participantes" * 57
+        self.replies[(1,)] = _response(
+            _abstract([1], text, lang=" POR ", header="Resumo")
+        )
+        diagnostics = []
+        (finding,) = self._extract([1], diagnostic=diagnostics.append).abstracts
+        (diagnostic,) = diagnostics
+        self.assertEqual(finding.abstract.lang, "pt")
+        self.assertEqual(finding.abstract.text, text)
+        self.assertEqual(finding.declared_lang, " POR ")
+        self.assertEqual(diagnostic["idioma_vlm"], " POR ")
+        self.assertEqual(diagnostic["metodo"], "lexico_encabezado_vlm")
+        self.assertEqual(diagnostic["evidencia"]["recognized_word_ratio"], 0.05)
+
     def test_resumen_completo_en_varias_paginas(self):
         self.replies[(2, 3)] = _response(_abstract([2, 3], "Inicio. Final."))
         result = self._extract([2, 3])

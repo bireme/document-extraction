@@ -245,6 +245,34 @@ class TestVisualAbstractEvaluation(unittest.TestCase):
         self.assertEqual(results[0]["language_evidence"]["page_languages"], ["pt"])
         self.assertEqual(result["recuperacion_encabezados"]["estado"], "recuperado")
 
+    def test_deriva_concordancia_con_el_idioma_original(self):
+        self._manifest(1)
+        text = "saúde não das" + " participantes" * 57
+        findings = [
+            {**_candidate("und", text), "declared_lang": " POR "},
+            _candidate("pt", text),
+            {**_candidate("pt", text), "declared_lang": "es"},
+        ]
+        for finding in findings:
+            finding["abstract"]["header"] = "Resumo"
+        self._document(1, "completado", *findings)
+        derived = self.root / "idiomas"
+        report = derive_languages(self.experiment, derived)
+        self.assertEqual(report["version_metodo"], 2)
+        record = json.loads((derived / "documentos/mis-1.json").read_bytes())
+        results = record["extraccion_visual"]["abstracts"]
+        self.assertEqual(
+            [(item["abstract"]["lang"], item["language_method"]) for item in results],
+            [
+                ("pt", "lexico_encabezado_vlm"),
+                ("pt", "lexico_encabezado_vlm"),
+                ("und", "indeterminado"),
+            ],
+        )
+        change, _ = report["cambios"]
+        self.assertEqual(change["idioma_vlm"], " POR ")
+        self.assertEqual(change["evidencia"], results[0]["language_evidence"])
+
     def test_registra_pdfs_ausentes_o_ilegibles(self):
         self._manifest(1, 2)
         pdfs = self.root / "pdfs"

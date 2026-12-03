@@ -352,6 +352,7 @@ def extract_visual_abstracts(
         decision = analyze_abstract_language(
             item.abstract.text,
             header=item.abstract.header,
+            declared_lang=item.declared_lang,
             page_languages=(
                 lang for page in item.pages for lang in page_languages.get(page, ())
             ),

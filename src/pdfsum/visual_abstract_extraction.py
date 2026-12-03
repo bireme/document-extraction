@@ -7,21 +7,13 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 
-from .abstract_language import LanguageEvidence, LanguageMethod
+from .abstract_language import (
+    LanguageEvidence,
+    LanguageMethod,
+    normalize_visual_language,
+)
 from .abstract_page_selection import AbstractPageCandidate
 from .contract import Abstract
-
-_LANG_ALIASES = {
-    "por": "pt",
-    "spa": "es",
-    "eng": "en",
-    "fra": "fr",
-    "fre": "fr",
-    "ita": "it",
-    "deu": "de",
-    "ger": "de",
-}
-_SUPPORTED_LANGS = frozenset(_LANG_ALIASES.values())
 
 
 @dataclass(frozen=True)
@@ -146,12 +138,9 @@ def parse_visual_response(
             raise InvalidVisualResponse(
                 f"Páginas de origen inválidas en el resumen {index}"
             )
-        code = lang.strip().lower()
-        code = _LANG_ALIASES.get(code, code)
-        normalized_lang = code if code in _SUPPORTED_LANGS else "und"
         findings.append(
             VisualAbstract(
-                Abstract(normalized_lang, header or "", text),
+                Abstract(normalize_visual_language(lang), header or "", text),
                 tuple(pages),
                 start,
                 end,

@@ -77,6 +77,7 @@ def _identify_document(record: dict, findings: list[dict]) -> list[dict]:
         decision = analyze_abstract_language(
             abstract["text"],
             header=abstract.get("header") or "",
+            declared_lang=declared,
             page_languages=(
                 lang
                 for page in finding.get("pages", ())

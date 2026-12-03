@@ -14,6 +14,9 @@ rama → PR → CI → merge; las versiones se marcan con tags `vX.Y.Z`
 - Identificación léxica por resumen visual en portugués, inglés, español,
   francés, italiano y alemán. Conserva los encabezados de las páginas
   candidatas y registra el código original del VLM y el método del código final.
+- Regla complementaria de cobertura léxica del 5 % cuando coinciden el
+  idioma con al menos tres indicadores y una ventaja de dos, el código
+  del VLM y un encabezado inequívoco.
 - Comando para derivar idiomas de lotes visuales guardados, incluido EXP-01,
   con una copia compatible con el evaluador y un registro de los cambios.
 - Integración del pipeline actualizado en `processing-api`: modelos separados,

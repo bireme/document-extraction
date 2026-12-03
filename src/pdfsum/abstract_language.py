@@ -12,9 +12,25 @@ from .abstract_page_selection import abstract_header_language
 from .classify import _STOP
 
 LanguageMethod = Literal[
-    "lexico", "lexico_encabezado", "lexico_encabezado_pagina", "indeterminado"
+    "lexico",
+    "lexico_encabezado",
+    "lexico_encabezado_pagina",
+    "lexico_encabezado_vlm",
+    "indeterminado",
 ]
-LANGUAGE_METHOD_VERSION = 1
+LANGUAGE_METHOD_VERSION = 2
+
+_LANG_ALIASES = {
+    "por": "pt",
+    "spa": "es",
+    "eng": "en",
+    "fra": "fr",
+    "fre": "fr",
+    "ita": "it",
+    "deu": "de",
+    "ger": "de",
+}
+_SUPPORTED_LANGS = frozenset(_LANG_ALIASES.values())
 
 
 @dataclass(frozen=True)
@@ -94,18 +110,33 @@ _WORDS = {
 }
 
 
+def normalize_visual_language(declared_lang: str | None) -> str:
+    """Normaliza el código del VLM para compararlo con los idiomas admitidos."""
+    code = (declared_lang or "").strip().lower()
+    code = _LANG_ALIASES.get(code, code)
+    return code if code in _SUPPORTED_LANGS else "und"
+
+
 def identify_abstract_language(
-    text: str, *, header: str = "", page_languages: Iterable[str] = ()
+    text: str,
+    *,
+    header: str = "",
+    page_languages: Iterable[str] = (),
+    declared_lang: str | None = None,
 ) -> tuple[str, LanguageMethod]:
     """Devuelve el idioma y el método de identificación."""
     result = analyze_abstract_language(
-        text, header=header, page_languages=page_languages
+        text, header=header, page_languages=page_languages, declared_lang=declared_lang
     )
     return result.lang, result.method
 
 
 def analyze_abstract_language(
-    text: str, *, header: str = "", page_languages: Iterable[str] = ()
+    text: str,
+    *,
+    header: str = "",
+    page_languages: Iterable[str] = (),
+    declared_lang: str | None = None,
 ) -> LanguageIdentification:
     """Devuelve la decisión y los indicios, incluso si el idioma queda en und."""
     tokens = re.findall(r"[^\W\d_]+", normalize("NFC", text).lower())
@@ -117,6 +148,7 @@ def analyze_abstract_language(
     occurrences = sum(word in _WORDS[lang] for word in tokens)
     header_lang = abstract_header_language(header)
     page_langs = sorted(set(page_languages))
+    page_header_matches = header_lang is None and page_langs == [lang]
     evidence = LanguageEvidence(
         scores,
         margin,
@@ -129,6 +161,14 @@ def analyze_abstract_language(
             return LanguageIdentification(lang, "lexico", evidence)
         if header_lang == lang:
             return LanguageIdentification(lang, "lexico_encabezado", evidence)
-        if header_lang is None and page_langs == [lang]:
+        if page_header_matches:
             return LanguageIdentification(lang, "lexico_encabezado_pagina", evidence)
+    if (
+        hits >= 3
+        and margin >= 2
+        and occurrences * 20 >= len(tokens)
+        and normalize_visual_language(declared_lang) == lang
+        and (header_lang == lang or page_header_matches)
+    ):
+        return LanguageIdentification(lang, "lexico_encabezado_vlm", evidence)
     return LanguageIdentification("und", "indeterminado", evidence)

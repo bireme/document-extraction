@@ -115,7 +115,8 @@ algún fallo, ya sea inicial o durante una ampliación.
 
 Después de deduplicar, el detector compara las palabras de cada resumen en
 portugués, inglés, español, francés, italiano y alemán. El idioma ganador
-debe cubrir al menos el 10 % de las palabras del texto. La decisión
+debe cubrir al menos el 10 % de las palabras del texto para los métodos
+habituales. La decisión
 `lexico` exige al menos tres indicadores distintos y una ventaja de dos
 sobre el siguiente idioma. Con al menos dos indicadores distintos y una
 ventaja de uno, un encabezado propio concordante puede confirmar el idioma
@@ -124,10 +125,18 @@ reconocido, las páginas de origen pueden confirmar la misma decisión
 cuando sus encabezados apuntan a un solo idioma
 (`lexico_encabezado_pagina`).
 
+La regla complementaria `lexico_encabezado_vlm` admite una cobertura
+desde el 5 % y por debajo del 10 % si el idioma ganador tiene al menos
+tres indicadores léxicos distintos y una ventaja de dos, y coincide con
+el código normalizado del VLM y con el idioma del encabezado propio. Si
+el encabezado propio no aporta un idioma reconocido, los encabezados de
+las páginas de origen deben apuntar a un solo idioma y coincidir con el
+ganador.
+
 Con evidencia insuficiente, el código final es `und`
-(`indeterminado`). La misma regla se aplica a cualquier código del VLM y
-puede corregir un idioma declarado. El detector funciona de forma local
-con la biblioteca estándar de Python.
+(`indeterminado`). Los métodos habituales pueden corregir un idioma
+declarado. El detector funciona de forma local con la biblioteca
+estándar de Python.
 
 Cada resumen guarda `language_evidence`, incluso si el idioma es `und`.
 Los eventos de diagnóstico con `etapa: identificacion_idioma` incluyen la
