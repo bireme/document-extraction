@@ -135,6 +135,152 @@ class TestVisualAbstractEvaluation(unittest.TestCase):
     def _run(self):
         return evaluate(self.reference, self.experiment, self.output)
 
+    def _rejected_document(self, number, *requests):
+        self._document(number, "fallido")
+        path = self.documents / f"mis-{number}.json"
+        record = json.loads(path.read_bytes())
+        record["configuracion"] = {"max_group_pages": 1}
+        record["candidatas"] = [
+            {"page": 1, "headers": [{"text": "Resumo", "lang": "pt"}]}
+        ]
+        record["solicitudes_ollama"] = requests
+        failures = [
+            {
+                "kind": "respuesta_invalida",
+                "pages": request["paginas"],
+                "message": "Páginas de origen inválidas en el resumen 1",
+            }
+            for request in requests
+        ]
+        record["extraccion_visual"].update(
+            failures=failures, successful_groups=0, partial=False
+        )
+        record["fallos"] = [
+            {**failure, "categoria": "respuesta_invalida"} for failure in failures
+        ]
+        return path, record
+
+    def test_recupera_paginas_del_lote_y_evalua_el_resultado(self):
+        cases = {74874: 187, 75198: 166, 75453: 74, 75896: 14, 76170: 126}
+        text = "saúde de"
+        english = "The results of this study were consistent with their findings."
+        self._manifest(*cases)
+        for number, editorial in cases.items():
+            reply = {
+                "abstracts": [
+                    {
+                        "lang": "und",
+                        "header": None,
+                        "text": text,
+                        "pages": [editorial],
+                        "start_complete": True,
+                        "end_complete": False,
+                    }
+                ]
+            }
+            path, record = self._rejected_document(
+                number, {"paginas": [1], "respuesta_original": json.dumps(reply)}
+            )
+            record["estado"] = "parcial"
+            record["candidatas"].append({"page": 2})
+            record["extraccion_visual"].update(
+                successful_groups=1, partial=True, abstracts=[_candidate("en", english)]
+            )
+            self._write(path, record)
+        originals = {
+            path: path.read_bytes() for path in self.experiment.rglob("*.json")
+        }
+        self._csv([self._row(number, pt=text, en=english) for number in cases])
+        derived = self.root / "paginas"
+        with (
+            patch("subprocess.run") as run,
+            patch("urllib.request.urlopen") as request,
+        ):
+            self.assertEqual(
+                identify_main([str(self.experiment), str(derived), "--recover-pages"]),
+                0,
+            )
+        run.assert_not_called()
+        request.assert_not_called()
+        self.assertEqual(
+            originals,
+            {path: path.read_bytes() for path in self.experiment.rglob("*.json")},
+        )
+        evaluate(self.reference, derived, self.output)
+        evaluated = self._read("evaluacion.json")["documentos"]
+        for (number, editorial), document in zip(cases.items(), evaluated, strict=True):
+            path = derived / "documentos" / f"mis-{number}.json"
+            record = json.loads(path.read_bytes())
+            self.assertEqual(record["estado"], "completado")
+            self.assertFalse(record["fallos"])
+            self.assertEqual(record["extraccion_visual"]["successful_groups"], 2)
+            original, finding = record["extraccion_visual"]["abstracts"]
+            self.assertEqual(original["abstract"]["text"], english)
+            self.assertEqual(finding["abstract"]["text"], text)
+            self.assertEqual(finding["abstract"]["lang"], "pt")
+            self.assertEqual(finding["pages"], [1])
+            self.assertEqual(finding["reported_pages"], [editorial])
+            self.assertEqual(finding["possible_pages"], [])
+            self.assertEqual(finding["page_method"], "ventana_unica")
+            self.assertFalse(finding["end_complete"])
+            self.assertEqual(
+                document["idiomas"]["pt"]["vlm_estricto"]["clasificacion"], "TP"
+            )
+            self.assertEqual(
+                record["solicitudes_ollama"],
+                json.loads(originals[self.documents / path.name])["solicitudes_ollama"],
+            )
+        report = json.loads((derived / "recuperacion_paginas.json").read_bytes())
+        self.assertEqual(report["resumenes_recuperados"], len(cases))
+
+    def test_conserva_fallos_ajenos_a_la_atribucion(self):
+        self._manifest(1)
+        abstract = {
+            "lang": "und",
+            "header": None,
+            "text": "saúde de",
+            "pages": [187],
+            "start_complete": True,
+            "end_complete": True,
+        }
+        raw = json.dumps({"abstracts": [abstract]})
+        path, record = self._rejected_document(
+            1,
+            {"paginas": [1], "respuesta_original": raw},
+            {"paginas": [2], "respuesta_original": raw},
+            {
+                "paginas": [3],
+                "respuesta_original": raw,
+                "metricas": {"done_reason": "length"},
+            },
+            {
+                "paginas": [4],
+                "respuesta_original": json.dumps(
+                    {"abstracts": [abstract, {**abstract, "text": ""}]}
+                ),
+            },
+            {"paginas": [5]},
+            {"paginas": [6, 7], "respuesta_original": raw},
+        )
+        record["fallos"][1].update(categoria="comunicacion", kind="comunicacion")
+        record["extraccion_visual"]["failures"][1]["kind"] = "comunicacion"
+        self._write(path, record)
+        derived = self.root / "paginas"
+        derive_languages(self.experiment, derived, recover_pages=True)
+        recovered = json.loads((derived / "documentos" / path.name).read_bytes())
+        self.assertEqual(recovered["estado"], "parcial")
+        self.assertTrue(recovered["extraccion_visual"]["partial"])
+        self.assertEqual(recovered["fallos"], record["fallos"][1:-1])
+        self.assertEqual(
+            recovered["extraccion_visual"]["failures"],
+            record["extraccion_visual"]["failures"][1:-1],
+        )
+        confirmed, uncertain = recovered["extraccion_visual"]["abstracts"]
+        self.assertEqual(confirmed["abstract"]["lang"], "pt")
+        self.assertEqual(uncertain["abstract"]["lang"], "und")
+        self.assertEqual(uncertain["pages"], [])
+        self.assertEqual(uncertain["possible_pages"], [6, 7])
+
     def test_deriva_idiomas_y_evalua_el_resultado(self):
         pt = "  O objetivo foi avaliar a saúde das pessoas após o tratamento.\n"
         en = "The results of this study were consistent with their findings."

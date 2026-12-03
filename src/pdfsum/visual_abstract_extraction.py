@@ -18,7 +18,7 @@ from .contract import Abstract
 
 @dataclass(frozen=True)
 class VisualAbstract:
-    """Resumen original con páginas físicas y estado de cada extremo."""
+    """Resumen original con atribución física y estado de cada extremo."""
 
     abstract: Abstract
     pages: tuple[int, ...]
@@ -27,6 +27,9 @@ class VisualAbstract:
     declared_lang: str | None = field(default=None, compare=False)
     language_method: LanguageMethod | None = field(default=None, compare=False)
     language_evidence: LanguageEvidence | None = field(default=None, compare=False)
+    reported_pages: tuple[int, ...] = field(default=(), compare=False)
+    possible_pages: tuple[int, ...] = ()
+    page_method: str = field(default="vlm", compare=False)
 
 
 class VisualFailureKind(str, Enum):
@@ -109,6 +112,10 @@ def parse_visual_response(
         raise InvalidVisualResponse(
             "Se esperaba una colección de resúmenes en abstracts"
         )
+    if payload["abstracts"] and not window:
+        raise InvalidVisualResponse(
+            "No hay páginas físicas para atribuir los resúmenes"
+        )
 
     findings = []
     for index, item in enumerate(payload["abstracts"], start=1):
@@ -132,25 +139,37 @@ def parse_visual_response(
         if (
             not isinstance(pages, list)
             or not pages
-            or any(type(page) is not int or page not in window for page in pages)
-            or pages != sorted(set(pages))
+            or any(type(page) is not int for page in pages)
         ):
             raise InvalidVisualResponse(
-                f"Páginas de origen inválidas en el resumen {index}"
+                f"Se esperaba una lista de enteros no vacía en las páginas del resumen {index}"
             )
+        reported_pages = tuple(pages)
+        possible_pages = ()
+        if len(window) == 1:
+            confirmed_pages, method = window, "ventana_unica"
+        elif pages == sorted(set(pages)) and all(page in window for page in pages):
+            confirmed_pages, method = reported_pages, "vlm"
+        else:
+            confirmed_pages, possible_pages, method = (), window, "incierta"
         findings.append(
             VisualAbstract(
                 Abstract(normalize_visual_language(lang), header or "", text),
-                tuple(pages),
+                confirmed_pages,
                 start,
                 end,
                 declared_lang=lang,
+                reported_pages=reported_pages,
+                possible_pages=possible_pages,
+                page_method=method,
             )
         )
     return tuple(findings)
 
 
 def _covers(other: VisualAbstract, fragment: VisualAbstract) -> bool:
+    if not other.pages or not fragment.pages:
+        return False
     if fragment.start_complete and not other.start_complete:
         return False
     if fragment.end_complete and not other.end_complete:
@@ -183,7 +202,7 @@ def deduplicate_visual_abstracts(
 ) -> tuple[VisualAbstract, ...]:
     unique: list[VisualAbstract] = []
     for item in findings:
-        if item not in unique:
+        if item.possible_pages or item not in unique:
             unique.append(item)
 
     # Evalúa primero las lecturas más amplias para no conservar lecturas intermedias.
@@ -199,5 +218,9 @@ def deduplicate_visual_abstracts(
         if sum(_covers(unique[i], unique[index]) for i in preferred) != 1:
             preferred.append(index)
     return tuple(
-        unique[i] for i in sorted(preferred, key=lambda i: (unique[i].pages[0], i))
+        unique[i]
+        for i in sorted(
+            preferred,
+            key=lambda i: ((unique[i].pages or unique[i].possible_pages)[0], i),
+        )
     )

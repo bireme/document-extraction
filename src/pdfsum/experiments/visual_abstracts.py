@@ -31,7 +31,7 @@ _COMPLETED = {"completado", "sin_resumenes", "sin_candidatas"}
 _FAILED = {"fallido", "parcial"}
 _ID = re.compile(r"mis-[0-9]+")
 _EXPERIMENT_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*")
-_METHODOLOGY_VERSION = 1
+_METHODOLOGY_VERSION = 2
 
 
 @dataclass(frozen=True)

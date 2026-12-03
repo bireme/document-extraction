@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from dataclasses import asdict
 from pathlib import Path
@@ -13,7 +14,18 @@ from tempfile import TemporaryDirectory
 from ..abstract_language import LANGUAGE_METHOD_VERSION, analyze_abstract_language
 from ..abstract_page_selection import select_abstract_pages
 from ..adapters.pdf_metadata import read_pdf_page_texts
+from ..visual_abstract_extraction import (
+    InvalidVisualResponse,
+    VisualFailureKind,
+    deduplicate_visual_abstracts,
+    group_pages,
+    parse_visual_response,
+)
 from .evaluate_visual_abstracts import _load_ids, _load_visual, _read_object
+
+_LEGACY_PAGE_ERROR = re.compile(
+    r"Páginas de origen inválidas en el resumen [1-9][0-9]*"
+)
 
 
 def _write_json(path: Path, data: dict) -> None:
@@ -106,8 +118,79 @@ def _identify_document(record: dict, findings: list[dict]) -> list[dict]:
     return changes
 
 
+def _recover_pages(record: dict, findings: list[dict]) -> dict | None:
+    extraction = record.get("extraccion_visual")
+    if not extraction:
+        return None
+    failures = extraction.get("failures", [])
+    requests = {
+        tuple(request["paginas"]): request
+        for request in record.get("solicitudes_ollama", ())
+    }
+    recovered = []
+    repaired = {}
+    for failure in failures:
+        if failure.get("kind") != VisualFailureKind.INVALID_RESPONSE or not (
+            _LEGACY_PAGE_ERROR.fullmatch(failure.get("message", ""))
+        ):
+            continue
+        window = tuple(failure["pages"])
+        request = requests.get(window, {})
+        raw = request.get("respuesta_original")
+        if (
+            not window
+            or not isinstance(raw, str)
+            or "codigo_http" in request
+            or "motivo" in request
+            or request.get("metricas", {}).get("done_reason") == "length"
+        ):
+            continue
+        try:
+            parsed = parse_visual_response(raw, window)
+        except InvalidVisualResponse:
+            continue
+        if any(item.reported_pages != item.pages for item in parsed):
+            repaired[window] = failure
+            recovered.extend(parsed)
+    if not repaired:
+        return None
+
+    retained = deduplicate_visual_abstracts(recovered)
+    findings.extend(asdict(item) for item in retained)
+    extraction["failures"] = [
+        failure for failure in failures if failure not in repaired.values()
+    ]
+    cleared = [
+        {**failure, "categoria": VisualFailureKind.INVALID_RESPONSE.value}
+        for failure in repaired.values()
+    ]
+    record["fallos"] = [
+        failure for failure in record["fallos"] if failure not in cleared
+    ]
+    candidates = [candidate["page"] for candidate in record.get("candidatas", ())]
+    group_size = record.get("configuracion", {}).get("max_group_pages", 3)
+    initial_groups = group_pages(candidates, max(candidates, default=0), group_size)
+    extraction["successful_groups"] += sum(
+        window in repaired for window in initial_groups
+    )
+    extraction["partial"] = bool(extraction["successful_groups"] and record["fallos"])
+    if record["fallos"]:
+        record["estado"] = "parcial" if extraction["partial"] else "fallido"
+    else:
+        record["estado"] = "completado"
+    return {
+        "id": record["id"],
+        "fallos_recuperados": list(repaired.values()),
+        "resumenes_recuperados": len(retained),
+    }
+
+
 def derive_languages(
-    experiment: Path, output: Path, *, pdf_dir: Path | None = None
+    experiment: Path,
+    output: Path,
+    *,
+    pdf_dir: Path | None = None,
+    recover_pages: bool = False,
 ) -> dict:
     """Identifica los idiomas del lote persistido y publica una copia evaluable."""
     experiment = experiment.resolve()
@@ -132,6 +215,17 @@ def derive_languages(
     }
     manifest["metadatos"] = {**metadata, "identificacion_idioma": derivation}
     report = {**derivation, "resumenes": 0, "cambios": []}
+    page_recovery = {
+        "directorio_origen": experiment.name,
+        "version_metodo": 1,
+        "resumenes_recuperados": 0,
+        "documentos": [],
+    }
+    if recover_pages:
+        manifest["metadatos"]["recuperacion_paginas"] = {
+            "directorio_origen": experiment.name,
+            "version_metodo": page_recovery["version_metodo"],
+        }
 
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".idiomas-", dir=output.parent) as temporary:
@@ -144,11 +238,19 @@ def derive_languages(
                 continue
             if pdf_dir is not None:
                 _restore_page_headers(record, pdf_dir)
+            if recover_pages and (recovery := _recover_pages(record, findings)):
+                page_recovery["documentos"].append(recovery)
+                page_recovery["resumenes_recuperados"] += recovery[
+                    "resumenes_recuperados"
+                ]
             report["resumenes"] += len(findings)
             report["cambios"].extend(_identify_document(record, findings))
             _write_json(documents / f"{document_id}.json", record)
         _write_json(staging / "configuracion.json", manifest)
         _write_json(staging / "cambios_idioma.json", report)
+        if recover_pages:
+            _write_json(staging / "recuperacion_paginas.json", page_recovery)
+            report["recuperacion_paginas"] = page_recovery
         output.mkdir()
         staging.replace(output)
     return report
@@ -165,7 +267,7 @@ def main(argv: list[str] | None = None) -> int:
         description=(
             "Identifica los idiomas de un experimento visual guardado.\n\n"
             "Uso: python -m pdfsum.experiments.identify_visual_abstract_languages "
-            "experimento salida [--pdf-dir DIRECTORIO]"
+            "experimento salida [--pdf-dir DIRECTORIO] [--recover-pages]"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
         add_help=False,
@@ -180,15 +282,26 @@ def main(argv: list[str] | None = None) -> int:
     arguments.add_argument(
         "salida", type=Path, help="Directorio nuevo para el lote derivado."
     )
-    parser.add_argument_group("Opciones").add_argument(
+    options = parser.add_argument_group("Opciones")
+    options.add_argument(
         "--pdf-dir",
         type=Path,
         metavar="DIRECTORIO",
         help="Directorio de los PDFs originales para recuperar encabezados faltantes.",
     )
+    options.add_argument(
+        "--recover-pages",
+        action="store_true",
+        help="Recupera respuestas guardadas que se rechazaron por las páginas de origen.",
+    )
     args = parser.parse_args(argv)
     try:
-        report = derive_languages(args.experimento, args.salida, pdf_dir=args.pdf_dir)
+        report = derive_languages(
+            args.experimento,
+            args.salida,
+            pdf_dir=args.pdf_dir,
+            recover_pages=args.recover_pages,
+        )
     except FileExistsError:
         print(f"El directorio de salida ya existe ({args.salida}).", file=sys.stderr)
         return 2
@@ -205,6 +318,9 @@ def main(argv: list[str] | None = None) -> int:
         print(exc, file=sys.stderr)
         return 2
     print(f"Cambios de idioma guardados: {len(report['cambios'])} ({args.salida})")
+    if args.recover_pages:
+        recovered = report["recuperacion_paginas"]["resumenes_recuperados"]
+        print(f"Resúmenes recuperados por atribución de páginas: {recovered}")
     return 0
 
 

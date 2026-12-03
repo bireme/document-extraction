@@ -44,3 +44,9 @@ criterios:
       - test_concordancia_exige_indicios_compatibles
       - test_concordancia_exige_cobertura_puntuacion_y_margen
       - test_registra_concordancia_con_idioma_declarado
+  - id: C08
+    descripcion: Confirma la página física de una imagen aunque el VLM devuelva otra numeración, y registra la atribución.
+    pruebas: [test_una_imagen_confirma_la_pagina_fisica]
+  - id: C09
+    descripcion: Conserva atribuciones válidas y distingue páginas posibles sin deduplicar ni usar encabezados de procedencia incierta.
+    pruebas: [test_atribucion_incierta_conserva_textos_y_omite_encabezados]

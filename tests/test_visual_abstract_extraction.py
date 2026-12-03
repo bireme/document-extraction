@@ -237,6 +237,71 @@ class TestVisualAbstractExtraction(unittest.TestCase):
         )
         self.assertEqual(second["evidencia"]["page_languages"], [])
 
+    def test_una_imagen_confirma_la_pagina_fisica(self):
+        for editorial in (187, 166, 74, 14, 126):
+            with self.subTest(editorial=editorial):
+                text = "  saúde de\n"
+                self.replies[(1,)] = _response(
+                    _abstract([editorial], text, lang="und", header=None)
+                )
+                diagnostics = []
+                result = self._extract(
+                    [
+                        AbstractPageCandidate(
+                            1, ("encabezado",), (AbstractHeader("Resumo", "pt"),)
+                        )
+                    ],
+                    diagnostic=diagnostics.append,
+                )
+                self.assertFalse(result.failures)
+                self.assertEqual(result.successful_groups, 1)
+                (finding,) = result.abstracts
+                self.assertEqual(finding.abstract.text, text)
+                self.assertEqual(finding.abstract.lang, "pt")
+                self.assertEqual(finding.pages, (1,))
+                self.assertEqual(finding.possible_pages, ())
+                self.assertEqual(finding.reported_pages, (editorial,))
+                (event,) = diagnostics
+                self.assertEqual(event["paginas_vlm"], [editorial])
+                self.assertEqual(event["paginas"], [1])
+                self.assertEqual(event["paginas_posibles"], [])
+                self.assertEqual(event["metodo_paginas"], "ventana_unica")
+
+    def test_atribucion_incierta_conserva_textos_y_omite_encabezados(self):
+        self.replies[(1, 2)] = _response(
+            _abstract([1], "saúde de", lang="und", header=None),
+            _abstract([1, 187], "saúde de", lang="und", header=None),
+            _abstract([1, 187], "saúde de", lang="und", header=None),
+            _abstract([2, 1], "Outro.", header=None),
+            _abstract([1, 1], "Outro.", header=None),
+        )
+        diagnostics = []
+        result = self._extract(
+            [
+                AbstractPageCandidate(
+                    1, ("encabezado",), (AbstractHeader("Resumo", "pt"),)
+                ),
+                2,
+            ],
+            diagnostic=diagnostics.append,
+        )
+        self.assertFalse(result.failures)
+        confirmed, *uncertain = result.abstracts
+        self.assertEqual(confirmed.pages, (1,))
+        self.assertEqual(confirmed.possible_pages, ())
+        self.assertEqual(confirmed.page_method, "vlm")
+        self.assertEqual(confirmed.abstract.lang, "pt")
+        self.assertEqual(len(uncertain), 4)
+        for finding, event in zip(uncertain, diagnostics[1:], strict=True):
+            self.assertEqual(finding.pages, ())
+            self.assertEqual(finding.possible_pages, (1, 2))
+            self.assertEqual(finding.abstract.lang, "und")
+            self.assertEqual(event["evidencia"]["page_languages"], [])
+            self.assertEqual(event["paginas"], [])
+            self.assertEqual(event["paginas_posibles"], [1, 2])
+            self.assertEqual(event["metodo_paginas"], "incierta")
+            self.assertEqual(event["paginas_vlm"], list(finding.reported_pages))
+
     def test_registra_concordancia_con_idioma_declarado(self):
         text = "saúde não das" + " participantes" * 57
         self.replies[(1,)] = _response(
@@ -376,9 +441,7 @@ class TestVisualAbstractExtraction(unittest.TestCase):
             _response(_abstract([1], end_complete="false")),
             _response(_abstract([])),
             _response(_abstract([True])),
-            _response(_abstract([1, 1])),
-            _response(_abstract([2, 1])),
-            _response(_abstract([3])),
+            _response(_abstract(["1"])),
         ):
             with self.subTest(reply=reply):
                 self.replies[(1, 2)] = reply

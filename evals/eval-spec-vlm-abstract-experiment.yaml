@@ -72,3 +72,8 @@ criterios:
   - id: C18
     descripcion: Usa el código original del VLM al aplicar la regla de concordancia a resultados guardados.
     pruebas: [test_deriva_concordancia_con_el_idioma_original]
+  - id: C19
+    descripcion: Recupera respuestas rechazadas por la atribución de páginas en un lote evaluable sin inferencia nueva ni cambios al original.
+    pruebas:
+      - test_recupera_paginas_del_lote_y_evalua_el_resultado
+      - test_conserva_fallos_ajenos_a_la_atribucion

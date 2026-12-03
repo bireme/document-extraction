@@ -19,6 +19,11 @@ rama → PR → CI → merge; las versiones se marcan con tags `vX.Y.Z`
   del VLM y un encabezado inequívoco.
 - Comando para derivar idiomas de lotes visuales guardados, incluido EXP-01,
   con una copia compatible con el evaluador y un registro de los cambios.
+- Opción `--recover-pages` para recuperar respuestas guardadas de Ollama
+  que se rechazaron por atribución de páginas, en un lote evaluable separado.
+- Atribución física directa en ventanas de una página y procedencia incierta
+  explícita en ventanas de varias páginas con numeración incompatible.
+  El diagnóstico conserva la numeración del VLM y el método de atribución.
 - Integración del pipeline actualizado en `processing-api`: modelos separados,
   generación diferida de respaldo, OCR paralelo y reutilización de TSV.
   Se conservan URL/folder, aislamiento, limpieza y protecciones HTTP.

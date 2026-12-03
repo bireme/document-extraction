@@ -13,7 +13,7 @@ from pdfsum.adapters.visual_abstract_extraction import extract_visual_abstracts
 
 resultado = extract_visual_abstracts("articulo.pdf", [1, 2, 3, 7, 8])
 for hallazgo in resultado.abstracts:
-    print(hallazgo.pages, hallazgo.abstract.lang, hallazgo.abstract.text)
+    print(hallazgo.pages, hallazgo.possible_pages, hallazgo.abstract.lang, hallazgo.abstract.text)
 for fallo in resultado.failures:
     print(fallo.kind.value, fallo.pages, fallo.message)
 ```
@@ -28,7 +28,7 @@ for fallo in resultado.failures:
 | `model` | `None` | Usa `resolve_vlm_model`: valor explícito, `PDFSUM_VLM_MODEL`, `vlm_model` del archivo de configuración y finalmente `qwen3-vl:8b-instruct`. |
 | `timeout` | `240` | Tiempo de espera HTTP en segundos por solicitud al VLM. |
 | `num_ctx` | `16384` | Ventana de contexto solicitada a Ollama, en tokens. |
-| `diagnostic` | `None` | Función opcional que recibe la respuesta original y sus métricas o los detalles de un fallo HTTP, además de la evidencia de idioma de cada resumen conservado. |
+| `diagnostic` | `None` | Función opcional que recibe la respuesta original y sus métricas o los detalles de un fallo HTTP, además de la atribución física y la evidencia de idioma de cada resumen conservado. |
 | `complete` | `None` | Sustituto opcional del transporte, con firma `(prompt, tuple[PageImage, ...]) -> str`. |
 
 El transporte usa `urllib.request` con `POST /api/generate`, `stream: false`,
@@ -67,8 +67,10 @@ Un fragmento se conserva si no hay una lectura que lo sustituya de forma
 inequívoca. Se deduplican lecturas idénticas y se puede sustituir un
 fragmento si otra lectura compatible abarca sus páginas y contiene
 literalmente el texto en la posición esperada según los extremos completos.
-Las lecturas ambiguas se conservan. El resultado se ordena por primera
-página de origen.
+Las lecturas ambiguas se conservan. Solo se deduplican resúmenes con
+páginas confirmadas. El resultado se ordena por la primera página
+confirmada o, si la atribución es incierta, por el inicio de la ventana.
+En caso de empate se mantiene el orden de hallazgo.
 
 ## Respuesta y fallos
 
@@ -95,13 +97,23 @@ contenido. `lang` debe ser una cadena. Se aceptan los códigos ISO 639-1
 alrededor. Los alias `por`, `spa`, `eng`, `fra`/`fre`, `ita` y
 `deu`/`ger` se convierten a sus códigos de dos letras. El valor `und`,
 las cadenas vacías y los códigos fuera de este conjunto se tratan como
-`und` durante la deduplicación. Las páginas deben ser enteros físicos distintos en
-orden ascendente y pertenecer a la ventana. Los extremos son booleanos.
+`und` durante la deduplicación. El campo `pages` del VLM debe ser una
+lista no vacía de enteros. Los extremos son booleanos.
 La ausencia de resúmenes se expresa con `{"abstracts": []}`.
+
+La atribución física se aplica por resumen después de validar sus campos.
+La lista devuelta por el modelo se conserva en `reported_pages` con su
+orden original.
+
+| `page_method` | `pages` confirmadas | `possible_pages` |
+| --- | --- | --- |
+| `ventana_unica` | La única página física enviada, aunque el número devuelto difiera. | Vacías. |
+| `vlm` | Las páginas devueltas en una ventana de varias imágenes, si pertenecen a la ventana y están en orden ascendente sin repeticiones. | Vacías. |
+| `incierta` | Vacías. | Todas las páginas enviadas. Cada una es una fuente posible. |
 
 `VisualExtractionResult.abstracts` contiene objetos `VisualAbstract`. Cada
 uno encapsula el `Abstract` existente, con las palabras clave vacías, y
-agrega `pages`, `start_complete`, `end_complete`, `declared_lang` con el
+registra la atribución, `start_complete`, `end_complete`, `declared_lang` con el
 código literal del VLM y `language_method` con el método del idioma final
 guardado en `abstract.lang`. El texto se conserva tal como lo devuelve el
 modelo. Los fallos incluyen la categoría
@@ -122,7 +134,7 @@ sobre el siguiente idioma. Con al menos dos indicadores distintos y una
 ventaja de uno, un encabezado propio concordante puede confirmar el idioma
 (`lexico_encabezado`). Si el encabezado propio no aporta un idioma
 reconocido, las páginas de origen pueden confirmar la misma decisión
-cuando sus encabezados apuntan a un solo idioma
+cuando la atribución física está confirmada y sus encabezados apuntan a un solo idioma
 (`lexico_encabezado_pagina`).
 
 La regla complementaria `lexico_encabezado_vlm` admite una cobertura
@@ -140,8 +152,9 @@ estándar de Python.
 
 Cada resumen guarda `language_evidence`, incluso si el idioma es `und`.
 Los eventos de diagnóstico con `etapa: identificacion_idioma` incluyen la
-misma evidencia y la posición del resumen en el resultado. El lote visual
-guarda esos eventos en `diagnosticos_idioma`.
+misma evidencia, la posición del resumen en el resultado y la atribución
+física en `paginas`, `paginas_posibles`, `paginas_vlm` y `metodo_paginas`.
+El lote visual guarda esos eventos en `diagnosticos_idioma`.
 
 | Campo | Qué registra |
 | --- | --- |
@@ -342,6 +355,34 @@ reutilizan, incluidas las listas vacías. Si el PDF falta, falla la lectura
 o difieren las páginas, el lote sigue con la evidencia que ya tenía y
 registra el estado en `recuperacion_encabezados`. Este paso usa solo el
 texto disponible y funciona sin OCR, VLM ni Ollama.
+
+### Recuperación de la atribución de páginas
+
+En EXP-01 se rechazaron ventanas de una imagen en las que el VLM devolvió
+números distintos de la página física enviada. Para volver a validar esas
+respuestas guardadas y generar un lote para el evaluador, usa
+`--recover-pages` con un directorio de salida nuevo.
+
+```sh
+PYTHONPATH=src python -m pdfsum.experiments.identify_visual_abstract_languages \
+  output/experiments/visual-abstracts/EXP-01 \
+  output/experiments/visual-abstracts/EXP-01-paginas --recover-pages
+```
+
+La derivación cruza los fallos de atribución del formato anterior con
+las solicitudes guardadas de la misma ventana. Revalida cada respuesta
+completa con el parser actual y agrega sus hallazgos después de los ya
+guardados. Aplica el detector de idioma actual con los encabezados de
+las páginas confirmadas. Conserva los demás fallos y actualiza el estado
+de los documentos recuperados. `recuperacion_paginas.json` registra los
+fallos resueltos y los totales de resúmenes recuperados por documento.
+El manifiesto guarda la procedencia y la versión del método de recuperación.
+
+El lote original queda intacto y las solicitudes de Ollama se conservan en
+la copia. La derivación usa solo las respuestas ya persistidas, incluso
+cuando los indicadores de un resumen recuperado hubieran permitido ampliar
+la ventana durante la corrida original. Para evaluar la copia, pasa
+`EXP-01-paginas` como directorio del experimento al evaluador.
 
 Usa el directorio derivado como argumento `experimento` del evaluador.
 El CSV se usa en ese paso para medir el resultado. Si omites `--pdf-dir`,

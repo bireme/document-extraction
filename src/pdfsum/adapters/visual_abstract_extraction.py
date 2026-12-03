@@ -301,7 +301,8 @@ def extract_visual_abstracts(
     Las rutas de las imágenes son válidas durante la llamada. Con el transporte
     de Ollama, diagnostic recibe la respuesta original y sus métricas, o el
     código y motivo de un fallo HTTP, antes de validar la respuesta.
-    También recibe la evidencia de idioma de cada resumen conservado.
+    También recibe la atribución de páginas y la evidencia de idioma de cada
+    resumen conservado.
     """
     for name, value, minimum in (
         ("dpi", dpi, 1),
@@ -371,6 +372,9 @@ def extract_visual_abstracts(
                     "etapa": "identificacion_idioma",
                     "resumen": index,
                     "paginas": list(item.pages),
+                    "paginas_posibles": list(item.possible_pages),
+                    "paginas_vlm": list(item.reported_pages),
+                    "metodo_paginas": item.page_method,
                     "idioma_vlm": item.declared_lang,
                     "idioma_final": decision.lang,
                     "metodo": decision.method,
