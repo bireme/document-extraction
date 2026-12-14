@@ -1,0 +1,50 @@
+---
+id: EVALUACION-MULTILINGUE-RESUMENES-V2
+version: multilingue-v2.1
+criterios:
+  - id: CONS-01
+    descripcion: Entrega el primero de cada idioma, incluido und, en el orden guardado.
+    pruebas: [test_pagina_confirmada_orden_original_e_incierta, test_idiomas_e_indeterminado]
+  - id: CONS-02
+    descripcion: Une tramos literales con igualdad, contención y solapamiento conservador.
+    pruebas:
+      - test_unico_preserva_texto_literal
+      - test_duplicados_y_fragmentos_en_ambos_sentidos
+      - test_contencion_respeta_palabras_y_busca_todas_las_ocurrencias
+      - test_contencion_en_texto_acumulado_respeta_palabras
+      - test_solapamiento_parcial_y_tres_candidatos
+      - test_concatenacion_sin_solapamiento_e_independientes
+      - test_rechaza_solapamiento_de_una_palabra_o_de_corte_interno
+      - test_normalizacion_conservadora_y_preservacion
+      - test_recomposicion_en_escritura_continua_y_limites_configurables
+  - id: V2-01
+    descripcion: Contabiliza todos los candidatos y referencias multilingües, incluso si comparten idioma.
+    pruebas:
+      - test_idiomas_arbitrarios_y_contabilizacion_integral
+      - test_referencia_independiente_del_mismo_idioma_y_orden_fisico
+  - id: V2-02
+    descripcion: Usa asociación textual uno a uno en bruta y comparación directa por idioma entregado en consolidada.
+    pruebas:
+      - test_asociacion_ambigua_y_emparejamiento_optimo
+      - test_idioma_equivocado_solo_cuenta_como_tp_en_bruta
+      - test_tx_mm_por_idioma_aunque_no_alcance_umbral_bruto
+  - id: V2-03
+    descripcion: Mide las consecuencias textuales de la consolidación y marca cambios graves.
+    pruebas:
+      - test_texto_indebido_concatenado_y_transiciones_graves
+      - test_fragmentacion_recompuesta_y_duplicado_sin_penalidad_propia
+  - id: V2-04
+    descripcion: Distingue FP, auditoría pendiente y fallos operativos sin cambiar los denominadores.
+    pruebas:
+      - test_vacio_provisional_no_auditado_y_fp_confirmado
+      - test_auditoria_manual_distingue_fp_inconcluso_y_referencia_incompleta
+      - test_fallos_totales_parciales_y_ausentes_en_recall
+      - test_penalidad_observada_baja_no_resuelve_comparacion_con_pendientes
+      - test_penalidad_de_referencia_provisional_se_sustituye_en_el_limite
+  - id: V2-05
+    descripcion: Compara los resultados escritos de cinco estrategias, con trazabilidad y transiciones, y protege los archivos de entrada.
+    pruebas:
+      - test_adaptadores_y_comandos_preservan_las_entradas
+      - test_benchmark_lexico_real_acepta_lista_y_conserva_tiempos_y_estados
+      - test_referencia_candidata_v2_conserva_campos_originales
+      - test_csv_historico_y_proteccion_de_salidas

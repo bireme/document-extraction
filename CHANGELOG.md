@@ -7,6 +7,15 @@ rama → PR → CI → merge; las versiones se marcan con tags `vX.Y.Z`
 
 ## [Unreleased] — Servicio API + worker (FASE20) y extracción de resúmenes de origen
 ### Añadido
+- El lector V2 admite el inventario provisional de referencia con
+  `schema_version: 2` y conserva sus estados de revisión originales.
+- Consolidación experimental CONS-01 y CONS-02 de candidatos guardados y
+  evaluación multilingüe V2 de cinco estrategias de extracción. Incluye
+  referencia por resumen, métricas brutas y por idioma entregado, auditoría
+  de falsos positivos y transiciones de calidad en JSON y CSV.
+- Evaluación multilingüe V2.1: lee el benchmark léxico puro en su formato
+  original, exige límites textuales al eliminar fragmentos contenidos y
+  muestra el intervalo de penalidad de las comparaciones pendientes.
 - Extractor visual interno de resúmenes de origen con Poppler y Ollama,
   ventanas consecutivas, ampliación acotada y diagnóstico de fallos parciales.
 - Selector interno de páginas candidatas a resúmenes de origen, con ventana

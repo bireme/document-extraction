@@ -11,6 +11,10 @@ no añade el alias `abstracts`. Una lista vacía significa `not_found`.
 
 `summarize` genera directamente desde un texto: no extrae ni revisa abstracts.
 
+La [evaluación multilingüe V2](evaluacion-multilingue-resumenes.md) compara
+los candidatos ya guardados y las salidas de dos estrategias experimentales
+de consolidación por idioma.
+
 ## Contrato 2.0
 
 ```json
