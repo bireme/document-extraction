@@ -48,3 +48,9 @@ criterios:
       - test_benchmark_lexico_real_acepta_lista_y_conserva_tiempos_y_estados
       - test_referencia_candidata_v2_conserva_campos_originales
       - test_csv_historico_y_proteccion_de_salidas
+  - id: V2-06
+    descripcion: Asocia los IDs derivados de nombres de PDF en lexico-llm, conserva los originales y rechaza asociaciones ambiguas.
+    pruebas:
+      - test_adaptadores_y_comandos_preservan_las_entradas
+      - test_lexico_llm_rechaza_colisiones_entre_artefactos_reportes_y_eventos
+      - test_lexico_llm_rechaza_ids_ambiguos

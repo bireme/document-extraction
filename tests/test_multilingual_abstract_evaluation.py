@@ -489,6 +489,49 @@ class TestEntradasYReportesV2(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
 
+    def test_lexico_llm_rechaza_colisiones_entre_artefactos_reportes_y_eventos(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            artifact = root / "abstracts" / "73432_titulo.json"
+            self.write_json(artifact, {"doc_id": "73432_titulo", "abstracts": []})
+            report = root / "report.json"
+            events = root / "eventos.jsonl"
+            for source in ("artefacto", "reporte", "eventos"):
+                with self.subTest(source=source):
+                    other = {"doc_id": "mis-73432"}
+                    self.write_json(
+                        root / "abstracts" / "otro.json",
+                        other if source == "artefacto" else {"doc_id": "distinto"},
+                    )
+                    self.write_json(
+                        report, {"documents": [other] if source == "reporte" else []}
+                    )
+                    events.write_text(
+                        json.dumps(other) if source == "eventos" else "",
+                        encoding="utf-8",
+                    )
+                    with self.assertRaisesRegex(ValueError, "Colisión de IDs") as error:
+                        load_source("lexico-llm", root, report, events)
+                    self.assertIn("73432_titulo", str(error.exception))
+                    self.assertIn("mis-73432", str(error.exception))
+
+    def test_lexico_llm_rechaza_ids_ambiguos(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "lote.json"
+            for raw_id in ("73432_", "73432_12345_titulo"):
+                with self.subTest(raw_id=raw_id):
+                    self.write_json(path, {"doc_id": raw_id, "abstracts": []})
+                    with self.assertRaisesRegex(ValueError, "ID ambiguo"):
+                        load_source("lexico-llm", path)
+            raw_id = "73432_conhecimento_do_medico"
+            self.write_json(path, {"doc_id": raw_id, "abstracts": []})
+            with self.assertRaisesRegex(ValueError, "coincide con dos IDs"):
+                load_source("lexico-llm", path, reference_ids={raw_id, "mis-73432"})
+            _, documents = load_source("lexico-llm", path, reference_ids={raw_id})
+            self.assertEqual(list(documents), [raw_id])
+            _, documents = load_source("lexico", path)
+            self.assertEqual(list(documents), [raw_id])
+
     def test_adaptadores_y_comandos_preservan_las_entradas(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -529,10 +572,11 @@ class TestEntradasYReportesV2(unittest.TestCase):
                 },
             )
             batch = root / "lote"
+            raw_id = "1_conhecimento_do_medico"
             self.write_json(
-                batch / "abstracts" / "1.json",
+                batch / "abstracts" / f"{raw_id}.json",
                 {
-                    "doc_id": "1",
+                    "doc_id": raw_id,
                     "status": "found",
                     "ai_extracted_abstract": [
                         {"lang": "es", "text": SPANISH},
@@ -547,7 +591,7 @@ class TestEntradasYReportesV2(unittest.TestCase):
                     "run_id": "run",
                     "documents": [
                         {
-                            "doc_id": "1",
+                            "doc_id": raw_id,
                             "status": "found",
                             "abstract_extraction": {
                                 "fallback": True,
@@ -564,19 +608,19 @@ class TestEntradasYReportesV2(unittest.TestCase):
                     for item in [
                         {
                             "run_id": "viejo",
-                            "doc_id": "1",
+                            "doc_id": raw_id,
                             "event": "document_completed",
                             "seconds": 90,
                         },
                         {
                             "run_id": "run",
-                            "doc_id": "1",
+                            "doc_id": raw_id,
                             "event": "document_completed",
                             "seconds": 3,
                         },
                         {
                             "run_id": "run",
-                            "doc_id": "2",
+                            "doc_id": "2_fallo",
                             "event": "document_failed",
                             "error": "PDF",
                         },
@@ -705,6 +749,14 @@ class TestEntradasYReportesV2(unittest.TestCase):
                 "mis-3", result["fuentes"]["lex"]["documentos_fuera_referencia"]
             )
             llm = result["fuentes"]["llm"]["documentos"]
+            self.assertEqual(
+                result["fuentes"]["llm"]["documentos_fuera_referencia"], {}
+            )
+            self.assertEqual(llm["mis-1"]["diagnostico_original"]["doc_id"], raw_id)
+            self.assertEqual(llm["mis-2"]["diagnostico_original"]["doc_id"], "2_fallo")
+            self.assertEqual(
+                llm["mis-1"]["niveles"]["bruta"]["filas"][0]["clasificacion"], "TP"
+            )
             self.assertEqual(
                 llm["mis-1"]["niveles"]["bruta"]["filas"][1]["penalidad"], 7
             )

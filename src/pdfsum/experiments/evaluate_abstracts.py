@@ -258,8 +258,10 @@ def _transition_rows(evaluation: dict):
                     yield {"fuente": name, "alcance": scope, "documento": key, **row}
 
 
-def _evaluate(args, paths: dict, sources: dict, limits: Overlap) -> None:
-    reference, entries = load_reference(args.referencia)
+def _evaluate(
+    args, paths: dict, sources: dict, limits: Overlap, reference_data
+) -> None:
+    reference, entries = reference_data
     audit, actions = load_audit(args.auditoria)
     weights = _weights(args.pesos)
     result = {
@@ -574,16 +576,22 @@ def main(argv: list[str] | None = None) -> int:
             paths,
             [*inputs, *reports.values(), *events.values(), *(p for p in extra if p)],
         )
+        reference_data = load_reference(args.referencia) if evaluating else None
+        reference_ids = reference_data[1].keys() if evaluating else frozenset()
         sources = {}
         for name, kind, location in args.fuente:
             if not name.strip() or name in sources:
                 raise ValueError(f"Nombre de fuente vacío o repetido: {name}")
             sources[name] = load_source(
-                kind, Path(location), reports.get(name), events.get(name)
+                kind,
+                Path(location),
+                reports.get(name),
+                events.get(name),
+                reference_ids=reference_ids,
             )
         args.salida.mkdir(parents=True, exist_ok=True)
         if evaluating:
-            _evaluate(args, paths, sources, limits)
+            _evaluate(args, paths, sources, limits, reference_data)
         else:
             _consolidate(paths, sources, limits)
     except (UnicodeError, csv.Error, json.JSONDecodeError):

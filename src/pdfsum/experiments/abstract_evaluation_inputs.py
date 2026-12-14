@@ -6,6 +6,8 @@ import json
 import math
 import re
 from collections import defaultdict
+from collections.abc import Callable
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from hashlib import sha256
 from pathlib import Path
@@ -46,8 +48,12 @@ def _required_text(value, label: str) -> str:
 
 
 def document_id(value) -> str:
-    value = _validate_doc_id(_required_text(value, "ID"))
+    value = _original_document_id(value)
     return f"mis-{value}" if re.fullmatch(r"[0-9]+", value) else value
+
+
+def _original_document_id(value) -> str:
+    return _validate_doc_id(_required_text(value, "ID"))
 
 
 def _object(data, label: str) -> dict:
@@ -284,7 +290,11 @@ def _batch_records(path: Path | None) -> tuple[dict, list[dict]]:
     return {}, [root]
 
 
-def _batch_events(path: Path | None, run_id: str | None) -> dict[str, list[dict]]:
+def _batch_events(
+    path: Path | None,
+    run_id: str | None,
+    key_for_id: Callable[[str], str] = document_id,
+) -> dict[str, list[dict]]:
     events = defaultdict(list)
     if path is None:
         return events
@@ -296,7 +306,7 @@ def _batch_events(path: Path | None, run_id: str | None) -> dict[str, list[dict]
             if record.get("doc_id") is not None and (
                 run_id is None or record.get("run_id") == run_id
             ):
-                events[document_id(record["doc_id"])].append(record)
+                events[key_for_id(record["doc_id"])].append(record)
     if run_id is None:
         runs = {
             record.get("run_id") for records in events.values() for record in records
@@ -309,7 +319,11 @@ def _batch_events(path: Path | None, run_id: str | None) -> dict[str, list[dict]
 
 
 def _batch(
-    path: Path, report: Path | None, events_file: Path | None
+    path: Path,
+    report: Path | None,
+    events_file: Path | None,
+    *,
+    key_for_id: Callable[[str], str] = document_id,
 ) -> tuple[dict, dict[str, Extraction]]:
     if path.is_dir():
         candidates_dir = path / "abstracts" if (path / "abstracts").is_dir() else path
@@ -325,11 +339,11 @@ def _batch(
         metadata, rows = _batch_records(path)
         if report is not None:
             report_metadata, report_rows = _batch_records(report)
-            rows_by_id = {document_id(row.get("doc_id")): row for row in report_rows}
+            rows_by_id = {key_for_id(row.get("doc_id")): row for row in report_rows}
             if len(rows_by_id) != len(report_rows):
                 raise ValueError("Hay IDs repetidos en el reporte del lote")
             rows = [
-                _merge_artifact(row, rows_by_id.pop(document_id(row.get("doc_id")), {}))
+                _merge_artifact(row, rows_by_id.pop(key_for_id(row.get("doc_id")), {}))
                 for row in rows
             ] + list(rows_by_id.values())
             metadata = {**metadata, **report_metadata}
@@ -341,10 +355,10 @@ def _batch(
         and (report.parent / "events.jsonl").is_file()
     ):
         events_file = report.parent / "events.jsonl"
-    events = _batch_events(events_file, metadata.get("run_id"))
+    events = _batch_events(events_file, metadata.get("run_id"), key_for_id)
     records = {}
     for row in rows:
-        key = document_id(row.get("doc_id"))
+        key = key_for_id(row.get("doc_id"))
         if key in records:
             raise ValueError(f"ID repetido en el reporte del lote: {key}")
         records[key] = row
@@ -353,7 +367,7 @@ def _batch(
         if report is not None and saved.resolve() == report.resolve():
             continue
         data = _read(saved)
-        key = document_id(data.get("doc_id"))
+        key = key_for_id(data.get("doc_id"))
         if key in artifacts:
             raise ValueError(f"ID repetido en los artefactos del lote: {key}")
         artifacts.add(key)
@@ -484,18 +498,53 @@ def _lexical(
     return _batch(path, report, events)
 
 
+def _lexical_llm(
+    path: Path,
+    report: Path | None,
+    events: Path | None,
+    reference_ids: AbstractSet[str],
+) -> tuple[dict, dict[str, Extraction]]:
+    metadata, original = _batch(path, report, events, key_for_id=_original_document_id)
+    documents = {}
+    for raw_id, extraction in original.items():
+        number, separator, title = raw_id.partition("_")
+        key = document_id(raw_id)
+        if separator and re.fullmatch(r"[0-9]+", number):
+            if not title.strip("_ ") or re.match(r"[0-9]+(?:_|$)", title):
+                raise ValueError(f"ID ambiguo en lexico-llm: {raw_id!r}")
+            key = f"mis-{number}"
+            if raw_id in reference_ids:
+                if key in reference_ids:
+                    raise ValueError(
+                        f"ID ambiguo en lexico-llm: {raw_id!r} coincide con dos IDs "
+                        f"de referencia ({raw_id!r} y {key!r})"
+                    )
+                key = raw_id
+        if key in documents:
+            previous = documents[key].metadata["doc_id"]
+            raise ValueError(
+                f"Colisión de IDs en lexico-llm: {previous!r} y {raw_id!r} "
+                f"se corresponden con {key!r}"
+            )
+        extraction.metadata["doc_id"] = raw_id
+        documents[key] = extraction
+    return metadata, documents
+
+
 def load_source(
     kind: str,
     path: Path,
     report: Path | None = None,
     events: Path | None = None,
+    *,
+    reference_ids: AbstractSet[str] = frozenset(),
 ) -> tuple[dict, dict[str, Extraction]]:
     if kind == "visual":
         metadata, documents = _visual(path)
     elif kind == "lexico":
         metadata, documents = _lexical(path, report, events)
     elif kind == "lexico-llm":
-        metadata, documents = _batch(path, report, events)
+        metadata, documents = _lexical_llm(path, report, events, reference_ids)
     elif kind == "csv-historico":
         contents = path.read_bytes()
         documents = {}

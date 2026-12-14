@@ -48,6 +48,20 @@ el `run_id` del reporte para escoger la corrida. Los tiempos sin un valor
 guardado quedan como nulos. Los IDs puramente numéricos se equiparan con
 los IDs `mis-` del mismo número, incluidos los ceros a la izquierda.
 
+Solo en `lexico-llm`, un `doc_id` con la forma `<número>_<título>`
+se equipara con `mis-<número>`. Por ejemplo, `73432_conhecimento_do_medico`
+se asocia con `mis-73432`. Se conserva el ID original en
+`diagnostico_original.doc_id`. El lector reúne artefactos, filas del reporte
+y eventos por su ID original. Si dos IDs originales llegan al mismo ID
+normalizado dentro de la fuente, la corrida falla e indica la colisión.
+
+El título debe contener algo más que espacios y guiones bajos. Un segundo
+segmento puramente numérico, como en `73432_12345_titulo`, es ambiguo y se
+rechaza. Si solo el ID original figura en la referencia, se usa esa
+coincidencia exacta. Si figuran tanto el original como el normalizado, la
+corrida falla por ambigüedad. Los documentos sin una entrada correspondiente
+siguen en `documentos_fuera_referencia`.
+
 ## Referencia
 
 El comando recibe un objeto JSON UTF-8 con una versión y un arreglo de
