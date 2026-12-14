@@ -11,6 +11,7 @@ from unittest.mock import patch
 from urllib.error import URLError
 
 from pdfsum.abstract_page_selection import AbstractHeader, AbstractPageCandidate
+from pdfsum.adapters import visual_abstract_prompts
 from pdfsum.adapters.visual_abstract_extraction import extract_visual_abstracts
 from pdfsum.visual_abstract_extraction import VisualFailureKind, parse_visual_response
 
@@ -564,3 +565,33 @@ class TestVisualAbstractExtraction(unittest.TestCase):
             self.assertEqual(result.failures[0].kind, VisualFailureKind.COMMUNICATION)
             self.assertIn("tiempo", result.failures[0].message)
         self._assert_clean()
+
+    def test_prompt_original_identico_por_defecto(self):
+        fixture = Path(__file__).with_name("fixtures") / "prompt-visual-original.txt"
+        with patch(
+            "urllib.request.urlopen",
+            return_value=io.BytesIO(b'{"done":true,"response":"{\\"abstracts\\":[]}"}'),
+        ) as request:
+            result = extract_visual_abstracts("articulo.pdf", [3, 2])
+        self.assertFalse(result.failures)
+        prompt = json.loads(request.call_args.args[0].data)["prompt"]
+        self.assertEqual(prompt.encode("utf-8"), fixture.read_bytes())
+
+    def test_rechaza_marcadores_invalidos(self):
+        for template in (
+            "{{otra_variable}}",
+            "{{image_page_mapping}}{{image_page_mapping}}",
+            "{{image_page_mapping}}{{otra_variable}}",
+            "{{image_page_mapping}}{{incompleto",
+        ):
+            with (
+                self.subTest(template=template),
+                patch.dict(visual_abstract_prompts._TEMPLATES, {"PROMPT-02": template}),
+                self.assertRaisesRegex(ValueError, "marcador"),
+            ):
+                visual_abstract_prompts.render_visual_prompt("PROMPT-02", (2, 3))
+
+    def test_rechaza_version_invalida_del_prompt(self):
+        with self.assertRaisesRegex(ValueError, "Versión del prompt inválida"):
+            extract_visual_abstracts("articulo.pdf", [2], prompt_version="PROMPT-04")
+        self.assertFalse(self.rendered)

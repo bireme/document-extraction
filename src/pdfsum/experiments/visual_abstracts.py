@@ -25,6 +25,12 @@ from ..adapters.visual_abstract_extraction import (
     read_visual_model_digest,
     resolve_visual_ollama_host,
 )
+from ..adapters.visual_abstract_prompts import (
+    DEFAULT_PROMPT_VERSION,
+    PROMPT_VERSIONS,
+    get_prompt_template,
+    prompt_template_sha256,
+)
 from ..adapters.vlm_ocr import resolve_vlm_model
 
 _COMPLETED = {"completado", "sin_resumenes", "sin_candidatas"}
@@ -45,10 +51,12 @@ class Settings:
     max_extra_pages: int = 2
     initial_pages: int = 3
     timeout: int = 240
+    prompt_version: str = DEFAULT_PROMPT_VERSION
 
     def __post_init__(self):
+        get_prompt_template(self.prompt_version)
         for name, value in asdict(self).items():
-            if name == "model":
+            if name in {"model", "prompt_version"}:
                 continue
             minimum = 0 if name in {"max_extra_pages", "initial_pages"} else 1
             if type(value) is not int or value < minimum:
@@ -185,6 +193,7 @@ def _process(document_id: str, pdf_dir: Path, config: dict) -> dict:
                 max_group_pages=config["max_group_pages"],
                 max_extra_pages=config["max_extra_pages"],
                 timeout=config["timeout"],
+                prompt_version=config["prompt_version"],
                 diagnostic=save_diagnostic,
             )
             record["extraccion_visual"] = {**asdict(result), "partial": result.partial}
@@ -306,6 +315,7 @@ def run_experiment(
         raise ValueError(f"No existe el directorio de PDFs {pdf_dir}")
     config = {
         **asdict(settings),
+        "prompt_template_sha256": prompt_template_sha256(settings.prompt_version),
         "model": resolve_vlm_model(settings.model),
         "ollama_host": resolve_visual_ollama_host(),
         "directorio_pdfs": str(pdf_dir),
@@ -418,6 +428,12 @@ def main(argv: list[str] | None = None) -> int:
     options = parser.add_argument_group("Opciones")
     options.add_argument("--model", help="Modelo VLM de Ollama.")
     options.add_argument(
+        "--prompt-version",
+        choices=PROMPT_VERSIONS,
+        default=DEFAULT_PROMPT_VERSION,
+        help="Versión del prompt de extracción visual (PROMPT-00).",
+    )
+    options.add_argument(
         "--dpi", type=int, default=200, help="Resolución de las imágenes (200)."
     )
     options.add_argument(
@@ -470,6 +486,7 @@ def main(argv: list[str] | None = None) -> int:
                 max_extra_pages=args.max_extra_pages,
                 initial_pages=args.initial_pages,
                 timeout=args.timeout,
+                prompt_version=args.prompt_version,
             ),
             retry_failures=args.retry_failures,
         )

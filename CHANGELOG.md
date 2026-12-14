@@ -18,6 +18,9 @@ rama → PR → CI → merge; las versiones se marcan con tags `vX.Y.Z`
   muestra el intervalo de penalidad de las comparaciones pendientes.
 - Extractor visual interno de resúmenes de origen con Poppler y Ollama,
   ventanas consecutivas, ampliación acotada y diagnóstico de fallos parciales.
+- Cuatro versiones del prompt de extracción visual seleccionables con
+  `--prompt-version`. Se conserva el prompt original por defecto y se guardan
+  el SHA-256 del template, el prompt enviado y su SHA-256.
 - Selector interno de páginas candidatas a resúmenes de origen, con ventana
   inicial configurable, indicios multilingües y continuación opcional.
 - Identificación léxica por resumen visual en portugués, inglés, español,

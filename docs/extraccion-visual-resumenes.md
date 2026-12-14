@@ -215,6 +215,31 @@ que ese límite inicial.
 `--timeout` se aplica por solicitud al modelo. Si omites `--model`, se
 aplica la resolución habitual del adaptador.
 
+### Versiones experimentales del prompt
+
+Usa `--prompt-version` para seleccionar el texto enviado al modelo.
+
+- `PROMPT-00` conserva el prompt original en español y es el valor predeterminado.
+- `PROMPT-01` traduce al inglés las instrucciones y la correspondencia de páginas.
+- `PROMPT-02` conserva las instrucciones de `PROMPT-01` y delimita la
+  correspondencia con etiquetas XML.
+- `PROMPT-03` simplifica las instrucciones y precisa cómo reconocer fragmentos
+  sin encabezado, distinguir secciones del artículo y detener la transcripción.
+
+Para comparar las cuatro versiones con grupos iniciales de hasta dos páginas,
+usa la misma muestra y los mismos parámetros en cada corrida.
+
+```bash
+for version in PROMPT-00 PROMPT-01 PROMPT-02 PROMPT-03; do
+  PYTHONPATH=src python -m pdfsum.experiments.visual_abstracts \
+    input/desarrollo.txt input/pdfs output/experimentos "desarrollo-g2-${version}" \
+    --max-group-pages 2 --prompt-version "${version}"
+done
+```
+
+La opción también está disponible al ejecutar el runner con Docker Compose.
+Usa el mismo modelo y el mismo entorno para todas las corridas.
+
 ### Ejecución con Docker Compose
 
 Coloca el TXT en `input/desarrollo.txt` y los PDFs en `input/pdfs/`. El
@@ -278,8 +303,12 @@ Cada experimento guarda `configuracion.json`, `documentos/mis-….json` e
 `informe.json`. Cada resultado se escribe al terminar su documento mediante
 un reemplazo atómico. Incluye las candidatas, el resultado completo del
 adaptador, los tiempos por etapa y las solicitudes a Ollama con la respuesta
-original y las métricas disponibles. Las duraciones de Ollama se guardan en
-nanosegundos, tal como llegan del servidor. Los fallos HTTP incluyen su código
+original y las métricas disponibles, entre ellas `prompt_eval_count`,
+`prompt_eval_duration`, `eval_count` y `eval_duration`. Cada solicitud registra
+las páginas, el texto completo en `prompt` y su SHA-256 en `prompt_sha256`,
+calculado sobre el texto UTF-8. Los intentos con fallos de comunicación
+también guardan el prompt y su huella. Las duraciones de Ollama se guardan
+en nanosegundos, tal como llegan del servidor. Los fallos HTTP incluyen su código
 y el motivo de Ollama cuando está disponible. Los mensajes de CUDA OOM o de
 contexto excedido se clasifican por el motivo devuelto. Una respuesta con
 `done_reason: length` se registra como límite de generación.
@@ -293,7 +322,10 @@ resultados y tiempos guardados.
 
 El manifiesto guarda como datos fijos la configuración, la versión de la
 metodología, la huella SHA-256 de los módulos Python de `pdfsum` y la lista
-ordenada de IDs sin duplicados. La huella se calcula a partir del paquete
+ordenada de IDs sin duplicados. La configuración incluye `prompt_version` y
+`prompt_template_sha256`, la huella SHA-256 del template UTF-8 antes de
+sustituir la correspondencia entre imágenes y páginas físicas. La huella
+de la implementación se calcula a partir del paquete
 ejecutado y funciona en imágenes Docker sin `.git`. Una modificación en
 cualquier módulo del paquete cambia la huella. Los metadatos informativos
 guardan la fecha de inicio en UTC y el digest del modelo al iniciar, si
@@ -307,8 +339,11 @@ o `ambiguo`. Agrega `--retry-failures` para reintentar los estados
 terminar. Usa el mismo directorio de PDFs y el mismo entorno (local o
 contenedor) al retomar. Si cambias los parámetros, el host o el directorio
 de PDFs, la lista ordenada de IDs, la metodología o la implementación,
-usa otro identificador. Los manifiestos anteriores sin identificación de
-la implementación también requieren un identificador nuevo.
+usa otro identificador. Esto incluye cambios de versión o template del prompt.
+Los resultados históricos siguen disponibles para evaluación. Para correr
+con esta implementación, usa un identificador nuevo. Los manifiestos
+anteriores sin identificación de la implementación también requieren un
+identificador nuevo.
 
 El informe cuenta los intentos nuevos en `procesados` y los resultados
 exitosos reutilizados en `ignorados_completados`. Los totales de resúmenes,

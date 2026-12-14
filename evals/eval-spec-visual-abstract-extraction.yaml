@@ -50,3 +50,18 @@ criterios:
   - id: C09
     descripcion: Conserva atribuciones válidas y distingue páginas posibles sin deduplicar ni usar encabezados de procedencia incierta.
     pruebas: [test_atribucion_incierta_conserva_textos_y_omite_encabezados]
+  - id: C10
+    descripcion: Selecciona cuatro versiones del prompt, valida sus marcadores y conserva los bytes del prompt histórico y los valores predeterminados.
+    pruebas:
+      - test_prompt_original_identico_por_defecto
+      - test_versiones_del_prompt_y_trazabilidad
+      - test_rechaza_marcadores_invalidos
+      - test_rechaza_version_invalida_del_prompt
+  - id: C11
+    descripcion: Guarda las huellas del template y del prompt enviado, las métricas disponibles y el prompt de las solicitudes fallidas. Exige la misma configuración al retomar.
+    pruebas:
+      - test_versiones_del_prompt_y_trazabilidad
+      - test_parametros_y_persistencia
+      - test_diagnostico_de_errores_http
+      - test_trazabilidad_cuando_se_agota_el_tiempo
+      - test_reanudacion_y_configuracion

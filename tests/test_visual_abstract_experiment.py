@@ -4,12 +4,14 @@ import io
 import json
 import subprocess
 import unittest
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from urllib.error import HTTPError
 
 from pdfsum.adapters.visual_abstract_extraction import read_visual_model_digest
+from pdfsum.adapters.visual_abstract_prompts import get_prompt_template
 from pdfsum.experiments.visual_abstracts import Settings, main, run_experiment
 
 _MODULE = "pdfsum.experiments.visual_abstracts"
@@ -124,6 +126,7 @@ class TestVisualAbstractExperiment(unittest.TestCase):
             max_extra_pages=0,
             initial_pages=0,
             timeout=19,
+            prompt_version="PROMPT-03",
         )
         self.reply = json.dumps(
             {
@@ -199,6 +202,7 @@ class TestVisualAbstractExperiment(unittest.TestCase):
             result["solicitudes_ollama"][0]["respuesta_original"], self.reply
         )
         self.assertEqual(result["solicitudes_ollama"][0]["metricas"], self.metrics)
+        self.assertEqual(result["solicitudes_ollama"][1]["metricas"], {})
 
     def test_reanudacion_y_configuracion(self):
         self._inputs([1, 2], "1_a.pdf", "2_b.pdf")
@@ -213,6 +217,10 @@ class TestVisualAbstractExperiment(unittest.TestCase):
         self.assertFalse((self.result / "documentos" / "mis-2.json").exists())
         with self.assertRaisesRegex(ValueError, "configuración difiere"):
             self._run(Settings(dpi=300))
+        with self.assertRaisesRegex(ValueError, "configuración difiere"):
+            self._run(
+                Settings(initial_pages=0, max_group_pages=2, prompt_version="PROMPT-01")
+            )
         self.ollama.side_effect = [self._response()]
         report = self._run(settings)
         self.assertEqual(self._document(1), saved)
@@ -361,6 +369,24 @@ class TestVisualAbstractExperiment(unittest.TestCase):
             (diagnostic,) = self._document(number)["solicitudes_ollama"]
             self.assertEqual(diagnostic["codigo_http"], code)
             self.assertEqual(diagnostic["motivo"], reason)
+            call = self.ollama.call_args_list[number - 1]
+            prompt = json.loads(call.args[0].data)["prompt"]
+            self.assertEqual(diagnostic["prompt"], prompt)
+            self.assertEqual(
+                diagnostic["prompt_sha256"], sha256(prompt.encode()).hexdigest()
+            )
+
+    def test_trazabilidad_cuando_se_agota_el_tiempo(self):
+        self._inputs([1], "1_a.pdf")
+        self.ollama.side_effect = TimeoutError
+        report = self._run(Settings(initial_pages=0))
+        self.assertEqual(report["fallos_por_categoria"], {"comunicacion": 1})
+        (diagnostic,) = self._document(1)["solicitudes_ollama"]
+        prompt = json.loads(self.ollama.call_args.args[0].data)["prompt"]
+        self.assertEqual(diagnostic["prompt"], prompt)
+        self.assertEqual(
+            diagnostic["prompt_sha256"], sha256(prompt.encode()).hexdigest()
+        )
 
     def test_resultado_parcial_y_limite_de_generacion(self):
         self._inputs([1], "1_a.pdf")
@@ -398,3 +424,106 @@ class TestVisualAbstractExperiment(unittest.TestCase):
             )
         self.assertEqual(status, 0)
         self.assertEqual(self._document(5)["configuracion"]["num_ctx"], 8192)
+
+    def test_versiones_del_prompt_y_trazabilidad(self):
+        self._inputs([1], "1_a.pdf")
+        self.reply = json.dumps(
+            {
+                "abstracts": [
+                    {
+                        "lang": "es",
+                        "header": None,
+                        "text": "La muestra incluyó 120 participantes.",
+                        "pages": [1],
+                        "start_complete": False,
+                        "end_complete": True,
+                    }
+                ]
+            }
+        )
+        args = [str(self.ids), str(self.input), str(self.output)]
+        prompts = {}
+        hashes = set()
+        for version in ("PROMPT-00", "PROMPT-01", "PROMPT-02", "PROMPT-03"):
+            with self.subTest(version=version):
+                self.result = self.output / version
+                self.ollama.reset_mock()
+                self.ollama.side_effect = [
+                    self._response(),
+                    io.BytesIO(b'{"done":true,"response":"{\\"abstracts\\":[]}"}'),
+                ]
+                self.assertEqual(main([*args, version, "--prompt-version", version]), 0)
+                config = self._json(self.result / "configuracion.json")["configuracion"]
+                record = self._document(1)
+                (abstract,) = record["extraccion_visual"]["abstracts"]
+                self.assertEqual(abstract["abstract"]["header"], "")
+                self.assertFalse(abstract["start_complete"])
+                self.assertTrue(abstract["end_complete"])
+                self.assertEqual(record["configuracion"], config)
+                self.assertEqual(
+                    self._json(self.result / "informe.json")["configuracion"], config
+                )
+                self.assertEqual(config["prompt_version"], version)
+                expected_hash = sha256(
+                    get_prompt_template(version).encode()
+                ).hexdigest()
+                self.assertEqual(config["prompt_template_sha256"], expected_hash)
+                hashes.add(expected_hash)
+
+                self.assertEqual(config["dpi"], 200)
+                self.assertEqual(config["num_ctx"], 16384)
+                self.assertEqual(config["max_group_pages"], 3)
+                self.assertEqual(config["max_extra_pages"], 2)
+                self.assertEqual(config["initial_pages"], 3)
+                self.assertEqual(config["timeout"], 240)
+                diagnostics = record["solicitudes_ollama"]
+                self.assertTrue(diagnostics)
+                for call, diagnostic in zip(
+                    self.ollama.call_args_list, diagnostics, strict=True
+                ):
+                    body = json.loads(call.args[0].data)
+                    self.assertEqual(
+                        body["options"], {"temperature": 0, "num_ctx": 16384}
+                    )
+                    self.assertEqual(call.kwargs["timeout"], 240)
+                    prompt = body["prompt"]
+                    prompts.setdefault(version, prompt)
+                    self.assertEqual(diagnostic["prompt"], prompt)
+                    self.assertEqual(
+                        diagnostic["prompt_sha256"], sha256(prompt.encode()).hexdigest()
+                    )
+                    self.assertNotIn("{{", prompt)
+
+        self.assertEqual(len(hashes), 4)
+        self.assertIn("Imagen 1: página física 1\n", prompts["PROMPT-00"])
+        self.assertIn("Image 1: physical page 1\n", prompts["PROMPT-01"])
+        unwrapped = (
+            prompts["PROMPT-02"]
+            .replace("<image_page_mapping>\n", "")
+            .removesuffix("</image_page_mapping>\n")
+        )
+        self.assertEqual(unwrapped, prompts["PROMPT-01"])
+        optimized = prompts["PROMPT-03"]
+        self.assertIn("<image_page_mapping>\nImage 1: physical page 1\n", optimized)
+        self.assertIn("An abstract heading is not required", optimized)
+        self.assertIn("Stop transcription at the end of the abstract.", optimized)
+        self.assertIn("even if either boundary is missing.", optimized)
+
+    def test_rechaza_version_invalida_del_prompt(self):
+        self._inputs([1])
+        with self.assertRaisesRegex(ValueError, "Versión del prompt inválida"):
+            Settings(prompt_version="PROMPT-04")
+        with self.assertRaises(SystemExit) as exited:
+            main(
+                [
+                    str(self.ids),
+                    str(self.input),
+                    str(self.output),
+                    "prueba",
+                    "--prompt-version",
+                    "PROMPT-04",
+                ]
+            )
+        self.assertEqual(exited.exception.code, 2)
+        self.assertFalse(self.result.exists())
+        self.ollama.assert_not_called()
