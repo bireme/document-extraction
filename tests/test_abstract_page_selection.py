@@ -13,6 +13,70 @@ class TestAbstractPageSelection(unittest.TestCase):
     def test_documento_sin_paginas(self):
         self.assertEqual(select_abstract_pages([]), [])
 
+    def test_adaptativa_prioriza_encabezados_y_continuaciones(self):
+        pages = [
+            "Portada",
+            "Contenido",
+            "",
+            "Résumé: Texte original.",
+            "Abstract: Original text.",
+            None,
+            "Resultados",
+            "Resumo: Texto de origem.",
+        ]
+        self.assertEqual(
+            select_abstract_pages(pages, adaptive=True),
+            [
+                AbstractPageCandidate(
+                    4, ("encabezado",), (AbstractHeader("Résumé", "fr"),)
+                ),
+                AbstractPageCandidate(
+                    5,
+                    ("encabezado", "continuacion"),
+                    (AbstractHeader("Abstract", "en"),),
+                ),
+                AbstractPageCandidate(6, ("continuacion",)),
+                AbstractPageCandidate(
+                    8, ("encabezado",), (AbstractHeader("Resumo", "pt"),)
+                ),
+            ],
+        )
+        self.assertEqual(
+            [
+                item.page
+                for item in select_abstract_pages(
+                    pages, adaptive=True, include_continuations=False
+                )
+            ],
+            [4, 5, 8],
+        )
+
+    def test_adaptativa_sin_encabezados_usa_ambos_extremos(self):
+        pages = [None, "", "Contenido", "", None, "", "", "Final"]
+        for size, expected in [(3, [1, 2, 3, 6, 7, 8]), (2, [1, 2, 7, 8]), (0, [])]:
+            with self.subTest(size=size):
+                self.assertEqual(
+                    [
+                        item.page
+                        for item in select_abstract_pages(
+                            pages, initial_pages=size, adaptive=True
+                        )
+                    ],
+                    expected,
+                )
+        self.assertEqual(select_abstract_pages([], adaptive=True), [])
+
+    def test_adaptativa_conserva_los_motivos_del_solapamiento(self):
+        self.assertEqual(
+            select_abstract_pages([""] * 4, adaptive=True),
+            [
+                AbstractPageCandidate(1, ("pagina_inicial",)),
+                AbstractPageCandidate(2, ("pagina_inicial", "pagina_final")),
+                AbstractPageCandidate(3, ("pagina_inicial", "pagina_final")),
+                AbstractPageCandidate(4, ("pagina_final",)),
+            ],
+        )
+
     def test_documento_corto(self):
         self.assertEqual(
             select_abstract_pages(["Portada", "Contenido"]),

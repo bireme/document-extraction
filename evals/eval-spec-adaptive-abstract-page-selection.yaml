@@ -1,0 +1,50 @@
+---
+id: SELECCION-ADAPTATIVA-PAGINAS-RESUMENES
+titulo: Selección adaptativa de páginas para la extracción visual de resúmenes
+criterios:
+  - id: C01
+    descripcion: >-
+      Si hay encabezados, selecciona sus páginas y sus continuaciones
+      inmediatas cuando existan y estén habilitadas. Conserva los
+      encabezados y todos los motivos, en orden físico y sin duplicados.
+    pruebas: [test_adaptativa_prioriza_encabezados_y_continuaciones]
+  - id: C02
+    descripcion: >-
+      Sin encabezados, selecciona las primeras y las últimas N páginas,
+      donde N es el valor de initial_pages. Si se solapan, conserva ambos
+      motivos. N igual a cero deja la selección vacía.
+    pruebas:
+      - test_adaptativa_sin_encabezados_usa_ambos_extremos
+      - test_adaptativa_conserva_los_motivos_del_solapamiento
+  - id: C03
+    descripcion: >-
+      El runner mantiene la selección actual por defecto. La opción
+      --page-selection adaptive registra el modo, las candidatas y sus
+      motivos, y conserva el agrupamiento y los parámetros del VLM.
+    pruebas:
+      - test_seleccion_adaptativa_por_comando
+      - test_seleccion_adaptativa_agrupa_los_extremos_sin_cruzar_el_hueco
+  - id: C04
+    descripcion: >-
+      La corrida se puede retomar con el mismo modo. Cambiarlo exige un
+      identificador distinto. Los lotes históricos siguen siendo evaluables.
+    pruebas:
+      - test_reanuda_solo_con_el_mismo_modo_de_seleccion
+      - test_adaptadores_y_comandos_preservan_las_entradas
+  - id: C05
+    descripcion: >-
+      Si no coinciden las páginas físicas y el texto devuelto por Poppler,
+      registra el fallo sin seleccionar páginas ni consultar al VLM.
+    pruebas: [test_divergencia_de_paginas_fisicas]
+invariantes:
+  - Conserva la detección léxica y el reconocimiento de idiomas existentes.
+  - Conserva el contrato público y los parámetros del VLM, OCR y evaluador.
+  - La continuación léxica no consume el presupuesto de ampliación del VLM.
+homologacion:
+  muestra: 35 documentos de desarrollo
+  referencia: 71 resúmenes de la referencia candidata
+  comparacion: PROMPT-00/G2 con la misma versión del evaluador y CONS-01
+  criterio: >-
+    Reducir las solicitudes al VLM sin bajar el recall ni aumentar la
+    penalidad observada. Revisar los casos inconclusos y los límites de
+    penalidad antes de decidir sobre la referencia provisional.

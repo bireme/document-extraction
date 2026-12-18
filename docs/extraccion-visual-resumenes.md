@@ -188,9 +188,9 @@ El ejecutor compara la cantidad de páginas de texto nativo de Poppler con
 la cantidad de páginas físicas que devuelve `pdfinfo`. Conserva las páginas
 sin texto en su posición original. Si las cantidades difieren, registra
 `divergencia_paginas` y termina el documento antes de seleccionar o
-enviar imágenes. En documentos escaneados, las páginas iniciales
-configuradas pueden seleccionarse aunque estén vacías de texto nativo. Las
-consultas se hacen en serie con el adaptador visual. Para comparar
+enviar imágenes. En documentos escaneados, las posiciones sin texto
+nativo siguen disponibles para la selección. Las consultas se hacen en
+serie con el adaptador visual. Para comparar
 configuraciones sobre la misma muestra, usa el mismo TXT y un identificador
 distinto para cada configuración.
 
@@ -214,6 +214,23 @@ con `--max-extra-pages`, una solicitud posterior puede enviar más imágenes
 que ese límite inicial.
 `--timeout` se aplica por solicitud al modelo. Si omites `--model`, se
 aplica la resolución habitual del adaptador.
+
+### Selección de páginas
+
+- `--page-selection baseline` es el modo predeterminado. Conserva la ventana
+  inicial y agrega las páginas con encabezados y sus continuaciones.
+- `--page-selection adaptive` busca los mismos encabezados en todo el
+  documento. Si encuentra alguno, usa sus páginas y la página siguiente a
+  cada una cuando exista. Si no encuentra encabezados, usa las primeras y
+  las últimas `--initial-pages` páginas, incluso en PDFs escaneados sin
+  texto nativo. Con el valor 3, un PDF de hasta seis páginas se selecciona
+  completo. Con 0, solo se seleccionan encabezados y sus continuaciones.
+
+Cada página figura una sola vez y conserva todos sus motivos. En el respaldo
+por extremos se registran `pagina_inicial` y `pagina_final` según corresponda.
+La continuación léxica ocurre antes de agrupar y se conserva con
+`--max-extra-pages 0`. Si hay huecos en la selección, se forman grupos
+distintos, así que una reducción de páginas no garantiza menos solicitudes.
 
 ### Versiones experimentales del prompt
 
@@ -297,6 +314,40 @@ nohup docker compose run --rm -T --no-deps pdfsum \
   >> desarrollo-ctx8k-g1.log 2>&1 < /dev/null &
 ```
 
+#### Comparación de la selección adaptativa con PROMPT-00/G2
+
+Con la imagen de `pdfsum` reconstruida desde la rama, usa la misma muestra,
+los mismos PDFs y el Ollama de la corrida original. Comprueba que los IDs
+de `samples/development.txt` coincidan en orden con el manifiesto de la base.
+
+```bash
+base=/output/experiments/visual-abstracts
+corrida=desarrollo-g2-PROMPT-00-adaptativa-v1
+
+docker compose run --rm -T --no-deps pdfsum \
+  python -m pdfsum.experiments.visual_abstracts \
+  "$base/samples/development.txt" /input/MS-all "$base" "$corrida" \
+  --page-selection adaptive --prompt-version PROMPT-00 \
+  --model qwen3-vl:8b-instruct --dpi 150 --num-ctx 8192 \
+  --max-group-pages 2 --initial-pages 3 --max-extra-pages 0 --timeout 240
+
+docker compose run --rm -T --no-deps pdfsum \
+  python -m pdfsum.experiments.evaluate_abstracts evaluar \
+  --referencia "$base/referencia_gold_v2_candidata.json" \
+  --fuente base visual "$base/desarrollo-g2-PROMPT-00-v2" \
+  --fuente adaptativa visual "$base/$corrida" \
+  --salida "$base/evaluaciones/$corrida"
+```
+
+Comprueba los parámetros y los digests del modelo en ambos manifiestos.
+En `resumen.csv` compara las filas de nivel `CONS-01`, y en `resultados.csv`
+revisa los cambios por documento e idioma. El JSON registra la versión del
+evaluador. Vuelve a medir la base con ese mismo evaluador y verifica si
+reproduce el informe histórico antes de atribuirle una diferencia a la
+selección. Suma las longitudes de `candidatas` y `solicitudes_ollama` de los
+JSON de los IDs de cada manifiesto, y compara los tiempos y fallos en
+`informe.json`.
+
 ### Resultados y reanudación
 
 Cada experimento guarda `configuracion.json`, `documentos/mis-….json` e
@@ -322,8 +373,8 @@ resultados y tiempos guardados.
 
 El manifiesto guarda como datos fijos la configuración, la versión de la
 metodología, la huella SHA-256 de los módulos Python de `pdfsum` y la lista
-ordenada de IDs sin duplicados. La configuración incluye `prompt_version` y
-`prompt_template_sha256`, la huella SHA-256 del template UTF-8 antes de
+ordenada de IDs sin duplicados. La configuración incluye `page_selection`,
+`prompt_version` y `prompt_template_sha256`, la huella SHA-256 del template UTF-8 antes de
 sustituir la correspondencia entre imágenes y páginas físicas. La huella
 de la implementación se calcula a partir del paquete
 ejecutado y funciona en imágenes Docker sin `.git`. Una modificación en

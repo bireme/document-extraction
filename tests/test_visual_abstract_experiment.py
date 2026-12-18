@@ -46,6 +46,7 @@ class TestVisualAbstractExperiment(unittest.TestCase):
         self.ollama.side_effect = lambda *args, **kwargs: self._response()
         self.text = "Portada\f\fResumen: Texto de origen.\fFinal.\f"
         self.rendered = []
+        self.page_count = 4
 
     def _patch(self, target, **kwargs):
         patcher = patch(target, **kwargs)
@@ -61,7 +62,9 @@ class TestVisualAbstractExperiment(unittest.TestCase):
         if command[0] == "pdftotext":
             return subprocess.CompletedProcess(command, 0, self.text)
         if command[0] == "pdfinfo":
-            return subprocess.CompletedProcess(command, 0, "Pages: 4\n")
+            return subprocess.CompletedProcess(
+                command, 0, f"Pages: {self.page_count}\n"
+            )
         self.assertEqual(command[0], "pdftoppm")
         page = int(command[command.index("-f") + 1])
         dpi = int(command[command.index("-r") + 1])
@@ -424,6 +427,90 @@ class TestVisualAbstractExperiment(unittest.TestCase):
             )
         self.assertEqual(status, 0)
         self.assertEqual(self._document(5)["configuracion"]["num_ctx"], 8192)
+
+    def test_seleccion_adaptativa_por_comando(self):
+        self._inputs([1], "1_unico.pdf")
+        args = [str(self.ids), str(self.input), str(self.output)]
+        vlm = [
+            "--model",
+            "modelo-de-prueba",
+            "--prompt-version",
+            "PROMPT-00",
+            "--dpi",
+            "150",
+            "--num-ctx",
+            "8192",
+            "--max-group-pages",
+            "2",
+            "--max-extra-pages",
+            "0",
+            "--initial-pages",
+            "3",
+            "--timeout",
+            "240",
+        ]
+        self.assertEqual(main([*args, "base", *vlm]), 0)
+        base = self._json(self.output / "base" / "documentos" / "mis-1.json")
+        self.assertEqual(base["configuracion"]["page_selection"], "baseline")
+        self.assertEqual([item["page"] for item in base["candidatas"]], [1, 2, 3, 4])
+        self.assertEqual(
+            [item["paginas"] for item in base["solicitudes_ollama"]], [[1, 2], [3, 4]]
+        )
+
+        self.rendered.clear()
+        self.assertEqual(
+            main([*args, "prueba", *vlm, "--page-selection", "adaptive"]), 0
+        )
+        record = self._document(1)
+        manifest = self._json(self.result / "configuracion.json")
+        self.assertEqual(record["configuracion"], manifest["configuracion"])
+        self.assertEqual(record["configuracion"]["page_selection"], "adaptive")
+        for key in (
+            "model",
+            "prompt_version",
+            "prompt_template_sha256",
+            "dpi",
+            "num_ctx",
+            "max_group_pages",
+            "max_extra_pages",
+            "initial_pages",
+            "timeout",
+        ):
+            self.assertEqual(record["configuracion"][key], base["configuracion"][key])
+        self.assertEqual(self.rendered, [(3, 150), (4, 150)])
+        self.assertEqual(
+            [item["reasons"] for item in record["candidatas"]],
+            [["encabezado"], ["continuacion"]],
+        )
+        self.assertEqual(
+            [item["paginas"] for item in record["solicitudes_ollama"]], [[3, 4]]
+        )
+
+    def test_seleccion_adaptativa_agrupa_los_extremos_sin_cruzar_el_hueco(self):
+        self._inputs([1], "1_unico.pdf")
+        self.page_count = 8
+        self.text = "\f" * self.page_count
+        self._run(Settings(page_selection="adaptive", max_group_pages=2))
+        record = self._document(1)
+        self.assertEqual(
+            [item["page"] for item in record["candidatas"]], [1, 2, 3, 6, 7, 8]
+        )
+        self.assertEqual(
+            [item["paginas"] for item in record["solicitudes_ollama"]],
+            [[1, 2], [3], [6, 7], [8]],
+        )
+
+    def test_reanuda_solo_con_el_mismo_modo_de_seleccion(self):
+        self._inputs([1], "1_unico.pdf")
+        settings = Settings(page_selection="adaptive")
+        self._run(settings)
+        saved = self._document(1)
+        with self.assertRaisesRegex(ValueError, "configuración difiere"):
+            self._run()
+        self.assertEqual(self._run(settings)["ignorados_completados"], 1)
+        self.assertEqual(self._document(1), saved)
+        self.digest.assert_called_once()
+        self.ollama.assert_called_once()
 
     def test_versiones_del_prompt_y_trazabilidad(self):
         self._inputs([1], "1_a.pdf")

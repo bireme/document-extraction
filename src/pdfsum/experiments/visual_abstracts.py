@@ -38,6 +38,7 @@ _FAILED = {"fallido", "parcial"}
 _ID = re.compile(r"mis-[0-9]+")
 _EXPERIMENT_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*")
 _METHODOLOGY_VERSION = 2
+_PAGE_SELECTION_MODES = ("baseline", "adaptive")
 
 
 @dataclass(frozen=True)
@@ -52,11 +53,16 @@ class Settings:
     initial_pages: int = 3
     timeout: int = 240
     prompt_version: str = DEFAULT_PROMPT_VERSION
+    page_selection: str = "baseline"
 
     def __post_init__(self):
         get_prompt_template(self.prompt_version)
+        if self.page_selection not in _PAGE_SELECTION_MODES:
+            raise ValueError(
+                "El modo de selección de páginas debe ser baseline o adaptive"
+            )
         for name, value in asdict(self).items():
-            if name in {"model", "prompt_version"}:
+            if name in {"model", "prompt_version", "page_selection"}:
                 continue
             minimum = 0 if name in {"max_extra_pages", "initial_pages"} else 1
             if type(value) is not int or value < minimum:
@@ -178,7 +184,9 @@ def _process(document_id: str, pdf_dir: Path, config: dict) -> dict:
         stage = "seleccion"
         with _timed(times, stage):
             candidates = select_abstract_pages(
-                page_texts, initial_pages=config["initial_pages"]
+                page_texts,
+                initial_pages=config["initial_pages"],
+                adaptive=config["page_selection"] == "adaptive",
             )
             record["candidatas"] = [asdict(candidate) for candidate in candidates]
 
@@ -455,10 +463,19 @@ def main(argv: list[str] | None = None) -> int:
         help="Máximo de páginas adicionales por grupo (2).",
     )
     options.add_argument(
+        "--page-selection",
+        choices=_PAGE_SELECTION_MODES,
+        default="baseline",
+        help="Modo de selección de páginas candidatas (baseline).",
+    )
+    options.add_argument(
         "--initial-pages",
         type=int,
         default=3,
-        help="Número de páginas iniciales candidatas (3).",
+        help=(
+            "Número de páginas iniciales en baseline o de cada extremo "
+            "en adaptive si no hay encabezados (3)."
+        ),
     )
     options.add_argument(
         "--timeout",
@@ -487,6 +504,7 @@ def main(argv: list[str] | None = None) -> int:
                 initial_pages=args.initial_pages,
                 timeout=args.timeout,
                 prompt_version=args.prompt_version,
+                page_selection=args.page_selection,
             ),
             retry_failures=args.retry_failures,
         )

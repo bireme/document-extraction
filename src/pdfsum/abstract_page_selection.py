@@ -10,7 +10,9 @@ from unicodedata import combining, normalize
 
 from .abstracts import _HEADERS, suspicious_candidate
 
-SelectionReason = Literal["pagina_inicial", "encabezado", "continuacion"]
+SelectionReason = Literal[
+    "pagina_inicial", "pagina_final", "encabezado", "continuacion"
+]
 
 
 @dataclass(frozen=True)
@@ -108,24 +110,31 @@ def select_abstract_pages(
     *,
     initial_pages: int = 3,
     include_continuations: bool = True,
+    adaptive: bool = False,
 ) -> list[AbstractPageCandidate]:
     """Selecciona páginas en orden documental usando el texto ya disponible.
 
     Cada posición representa una página del PDF, desde la primera. Conserva
     las posiciones sin texto con None o una cadena vacía. Con initial_pages=0
     se selecciona solo por encabezado y, si está habilitada, continuación.
+    En modo adaptativo se priorizan los encabezados y sus continuaciones.
+    Si no hay encabezados, initial_pages indica cuántas páginas tomar de
+    cada extremo del documento.
     """
     if type(initial_pages) is not int or initial_pages < 0:
         raise ValueError("initial_pages debe ser un entero no negativo")
     if type(include_continuations) is not bool:
         raise ValueError("include_continuations debe ser un booleano")
 
+    if type(adaptive) is not bool:
+        raise ValueError("adaptive debe ser un booleano")
+
     candidates: list[AbstractPageCandidate] = []
     previous_has_header = False
     for page, text in enumerate(page_texts, start=1):
         headers = _find_headers(text) if text is not None else ()
         reasons: list[SelectionReason] = []
-        if page <= initial_pages:
+        if not adaptive and page <= initial_pages:
             reasons.append("pagina_inicial")
         if headers:
             reasons.append("encabezado")
@@ -134,4 +143,17 @@ def select_abstract_pages(
         if reasons:
             candidates.append(AbstractPageCandidate(page, tuple(reasons), headers))
         previous_has_header = bool(headers)
+
+    if adaptive and not candidates:
+        page_count = len(page_texts)
+        first_pages = range(1, min(initial_pages, page_count) + 1)
+        last_pages = range(max(1, page_count - initial_pages + 1), page_count + 1)
+        for page in sorted(set(first_pages).union(last_pages)):
+            reasons = []
+            if page in first_pages:
+                reasons.append("pagina_inicial")
+            if page in last_pages:
+                reasons.append("pagina_final")
+            candidates.append(AbstractPageCandidate(page, tuple(reasons)))
+
     return candidates
